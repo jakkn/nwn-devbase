@@ -14,6 +14,15 @@ nim c -r tests/troundtrip.nim      # library tests
 nim c -r tests/tcli.nim            # CLI tests; needs bin/devbase
 ```
 
+CI builds against the neverwinter.nim commit pinned in `neverwinter.nim.ref`. To bump it, put the full SHA of the new
+`jakkn/neverwinter.nim` commit in that file and open a PR.
+
+## Releases
+
+Pushing a tag `vX.Y.Z-rc.N` builds a Linux x86_64 tarball (`devbase`, `nwn_gff`, README) with a `.sha256` and publishes
+it as a GitHub prerelease. `vX.Y.Z` makes an official release, and only works for commits already on `master`.
+`X.Y.Z` must match `SourceVersion` in `src/devbase.nim`.
+
 ## Usage
 
 ```

@@ -3,7 +3,8 @@ import docopt
 import devbase/[extract, pack, project]
 
 const
-  Version = "0.1.0"
+  SourceVersion = "0.1.0"
+  Version {.strdefine: "devbaseVersion".} = SourceVersion
   NwnNimDir {.strdefine.} = ""
   NwnNimVersion = staticExec("git -C " & NwnNimDir & " describe --always --dirty").strip
 
