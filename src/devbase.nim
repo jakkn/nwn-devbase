@@ -1,6 +1,6 @@
 import std/[os, strutils, tables, sequtils]
 import docopt
-import devbase/[extract, pack, project]
+import devbase/[extract, pack, project, convert]
 
 const
   SourceVersion = "0.1.0"
@@ -17,8 +17,8 @@ Examples:
   devbase pack --check --dry-run       # CI: fail if any source isn't canonical
 
 Usage:
-  devbase extract [--mod=PATH] [-n] [-d]
-  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-n] [-d]
+  devbase extract [--mod=PATH] [-j N] [-n] [-d]
+  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-j N] [-n] [-d]
   devbase -h | --help | --version
 
 Options:
@@ -26,6 +26,7 @@ Options:
   --out=PATH     module to write (default: same as --mod)
   --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
   --check        fail if a source would be rewritten by extract
+  -j, --jobs=N   conversion threads (default: 4)
   -n, --dry-run  do everything except write or delete files
   -d, --debug    show stack traces
 
@@ -38,6 +39,11 @@ proc log(line: string) = stderr.writeLine line
 proc optOr(args: Table[string, Value], key, default: string): string =
   if args[key].kind == vkNone: default else: $args[key]
 
+proc jobs(args: Table[string, Value]): int =
+  let s = optOr(args, "--jobs", $DefaultJobs)
+  result = try: parseInt(s) except ValueError: 0
+  if result < 1: raise userError("--jobs must be a positive number, got " & s, "Pass e.g. --jobs=4.")
+
 proc runExtract(args: Table[string, Value]): int =
   let root = findRoot()
   let modPath = args.optOr("--mod", "")
@@ -45,7 +51,7 @@ proc runExtract(args: Table[string, Value]): int =
   if not fileExists(modFile):
     raise userError("module file not found: " & modFile, "pass --mod=PATH or check .nwnproject/devbase.yml")
   let dry = bool(args["--dry-run"])
-  let r = extract(modFile, root / "src", dry)
+  let r = extract(modFile, root / "src", dry, jobs(args))
   if r.errors.len > 0:
     r.errors.apply(log)
     raise userError($r.errors.len & " resources failed to convert; nothing was written")
@@ -61,7 +67,7 @@ proc runPack(args: Table[string, Value]): int =
   let target = if outPath == "": defaultModPath(root) else: outPath
   let ncsDir = args.optOr("--ncs", defaultNcsDir(root))
   let dry = bool(args["--dry-run"])
-  let r = pack(root / "src", target, ncsDir, bool(args["--check"]), dry)
+  let r = pack(root / "src", target, ncsDir, bool(args["--check"]), dry, jobs(args))
   r.errors.apply(log)
   r.notCanonical.apply(proc(f: string) = log f & ": not canonical")
   if r.errors.len > 0:

@@ -42,14 +42,17 @@ proc worker(job: ptr Job) {.thread.} =
     let i = job.next.fetchAdd(1)
     if i >= job.count: break
     job.run(job.ctx, i)
+    GC_runOrc() # the gff and yaml trees hold cycles; without this, memory grows by ~1 GB per module
 
-proc parallel(count: int, ctx: pointer, run: proc(ctx: pointer, i: int) {.nimcall, gcsafe, raises: [].}) =
+const DefaultJobs* = 4 ## more threads barely speed up a module but each holds its own heap
+
+proc parallel(count, jobs: int, ctx: pointer, run: proc(ctx: pointer, i: int) {.nimcall, gcsafe, raises: [].}) =
   ## Calls `run(ctx, i)` for every i in 0 ..< count on all cores. Workers receive only a
   ## pointer to data the caller keeps alive and write results into their own slot, so no
   ## heap object is ever handed from one thread to another (taskpools' argument and result
   ## passing raced under ORC and corrupted strings).
   var job = Job(count: count, ctx: ctx, run: run)
-  var threads = newSeq[Thread[ptr Job]](max(1, min(countProcessors(), count)))
+  var threads = newSeq[Thread[ptr Job]](max(1, min([jobs, countProcessors(), count])))
   for t in threads.mitems: createThread(t, worker, addr job)
   joinThreads(threads)
 
@@ -70,16 +73,16 @@ proc yamlAt(ctx: pointer, i: int) {.nimcall, gcsafe, raises: [].} =
   let c = cast[ptr YamlCtx](ctx)
   c.results[i] = yamlToGff(c.texts[i], c.check)
 
-proc gffsToYaml*(items: seq[tuple[data, ext: string]]): seq[Converted] =
+proc gffsToYaml*(items: seq[tuple[data, ext: string]], jobs = DefaultJobs): seq[Converted] =
   result = newSeq[Converted](items.len)
   if items.len == 0: return
   var c = GffCtx(items: cast[ptr UncheckedArray[tuple[data, ext: string]]](unsafeAddr items[0]),
                  results: cast[ptr UncheckedArray[Converted]](addr result[0]))
-  parallel(items.len, addr c, gffAt)
+  parallel(items.len, jobs, addr c, gffAt)
 
-proc yamlsToGff*(texts: seq[string], check: bool): seq[Converted] =
+proc yamlsToGff*(texts: seq[string], check: bool, jobs = DefaultJobs): seq[Converted] =
   result = newSeq[Converted](texts.len)
   if texts.len == 0: return
   var c = YamlCtx(texts: cast[ptr UncheckedArray[string]](unsafeAddr texts[0]),
                   results: cast[ptr UncheckedArray[Converted]](addr result[0]), check: check)
-  parallel(texts.len, addr c, yamlAt)
+  parallel(texts.len, jobs, addr c, yamlAt)

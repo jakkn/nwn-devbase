@@ -55,6 +55,10 @@ suite "cli":
     check fileExists(modPath)
     check not fileExists(modPath & ".tmp")
 
+  test "--jobs limits threads and rejects bad values":
+    check run(repo, "pack -n -j 1").code == 0
+    check run(repo, "pack -n --jobs=0").code == 1
+
   test "pack creates a missing module directory":
     let fresh = newRepo("fresh")
     removeDir fresh / "server"

@@ -23,16 +23,16 @@ type PackResult* = object
 
 proc ok*(r: PackResult): bool = r.errors.len == 0 and r.notCanonical.len == 0
 
-proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false): PackResult =
+proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false, jobs = DefaultJobs): PackResult =
   ## The module is written only if nothing failed and not `dryRun`.
   let files = collect(srcDir)
   let gffs = files.filterIt(not it.rr.isScript)
-  let converted = yamlsToGff(gffs.mapIt(readFile(it.path)), check)
+  var converted = yamlsToGff(gffs.mapIt(readFile(it.path)), check, jobs)
   var entries: seq[Entry]
   for i, g in gffs:
     if converted[i].err != "": result.errors.add g.path & ": " & converted[i].err
     elif converted[i].roundTripDiffers: result.notCanonical.add g.path
-    else: entries.add (g.rr, converted[i].data)
+    else: entries.add (g.rr, move converted[i].data)
   let scripts = files.filterIt(it.rr.isScript)
   for s in scripts: entries.add (s.rr, readFile(s.path))
   entries.add compiled(ncsDir, scripts.mapIt(it.rr))
