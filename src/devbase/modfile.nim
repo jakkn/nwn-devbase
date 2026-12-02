@@ -26,6 +26,7 @@ proc writeMod*(path: string, entries: seq[Entry]) =
   for i in 0 ..< 8: io.data[BuildDateOffset + i] = '\0'
   let tmp = path & ".tmp"
   try:
+    if path.parentDir != "": createDir(path.parentDir)
     writeFile(tmp, io.data)
     moveFile(tmp, path)
   except CatchableError:

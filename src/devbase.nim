@@ -6,7 +6,7 @@ const
   SourceVersion = "0.1.0"
   Version {.strdefine: "devbaseVersion".} = SourceVersion
   NwnNimDir {.strdefine.} = ""
-  NwnNimVersion = staticExec("git -C " & NwnNimDir & " describe --always --dirty").strip
+  NwnNimVersion = staticExec("git -C " & NwnNimDir & " rev-parse --short HEAD").strip
 
 const Usage = """
 devbase — convert an NWN module to diffable YAML sources and back

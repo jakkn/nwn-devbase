@@ -55,6 +55,13 @@ suite "cli":
     check fileExists(modPath)
     check not fileExists(modPath & ".tmp")
 
+  test "pack creates a missing module directory":
+    let fresh = newRepo("fresh")
+    removeDir fresh / "server"
+    let r = run(fresh, "pack")
+    check r.code == 0
+    check fileExists(fresh / "server" / "modules" / "test.mod")
+
   test "extract --dry-run writes and deletes nothing":
     writeFile(repo / "src" / "utw" / "gone.utw.yml", "x")
     let before = tree(repo / "src")
