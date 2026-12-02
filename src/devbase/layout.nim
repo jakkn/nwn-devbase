@@ -1,0 +1,32 @@
+import std/[os, strutils, options]
+import neverwinter/[resref, restype]
+
+type Entry* = tuple[rr: ResRef, data: string]
+
+const NssExt = "nss"
+
+proc ymlSuffix(ext: string): string = "." & ext & ".yml"
+
+proc ext*(rr: ResRef): string = getResExt(rr.resType)
+
+proc isScript*(rr: ResRef): bool = rr.ext == NssExt
+
+proc isGff*(data: string): bool =
+  data.len >= 56 and data[4 .. 7] == "V3.2"
+
+proc srcPath*(srcDir: string, rr: ResRef): string =
+  let ext = rr.ext
+  if rr.isScript: srcDir / ext / rr.resRef & "." & ext
+  else: srcDir / ext / rr.resRef & ymlSuffix(ext)
+
+proc resRefFromSrcPath*(path: string): Option[ResRef] =
+  ## Inverse of srcPath; none for files that are not module sources.
+  let (dir, name, ext) = path.splitFile
+  let typeExt = dir.lastPathPart
+  if ext == ".nss" and typeExt == NssExt:
+    return some newResRef(name, getResType(NssExt))
+  if ext != ".yml" or not name.endsWith("." & typeExt): return none ResRef
+  let base = name[0 ..< name.len - typeExt.len - 1]
+  let rt = lookupResType(typeExt)
+  if rt.isNone or base.len == 0: return none ResRef
+  some newResRef(base, rt.get)

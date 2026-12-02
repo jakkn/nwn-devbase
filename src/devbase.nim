@@ -1,0 +1,102 @@
+import std/[os, strutils, tables, sequtils]
+import docopt
+import devbase/[extract, pack, project]
+
+const
+  Version = "0.1.0"
+  NwnNimDir {.strdefine.} = ""
+  NwnNimVersion = staticExec("git -C " & NwnNimDir & " describe --always --dirty").strip
+
+const Usage = """
+devbase — convert an NWN module to diffable YAML sources and back
+
+Examples:
+  devbase extract                      # .mod → src/
+  devbase pack                         # src/ + compiled scripts → .mod
+  devbase pack --check --dry-run       # CI: fail if any source isn't canonical
+
+Usage:
+  devbase extract [--mod=PATH] [-n] [-d]
+  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-n] [-d]
+  devbase -h | --help | --version
+
+Options:
+  --mod=PATH     module to read  (default: from .nwnproject/devbase.yml)
+  --out=PATH     module to write (default: same as --mod)
+  --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
+  --check        fail if a source would be rewritten by extract
+  -n, --dry-run  do everything except write or delete files
+  -d, --debug    show stack traces
+
+Exit codes: 0 ok, 1 error or check failed, 2 usage error.
+Run from anywhere inside the module repository.
+"""
+
+proc log(line: string) = stderr.writeLine line
+
+proc optOr(args: Table[string, Value], key, default: string): string =
+  if args[key].kind == vkNone: default else: $args[key]
+
+proc runExtract(args: Table[string, Value]): int =
+  let root = findRoot()
+  let modPath = args.optOr("--mod", "")
+  let modFile = if modPath == "": defaultModPath(root) else: modPath
+  if not fileExists(modFile):
+    raise userError("module file not found: " & modFile, "pass --mod=PATH or check .nwnproject/devbase.yml")
+  let dry = bool(args["--dry-run"])
+  let r = extract(modFile, root / "src", dry)
+  if r.errors.len > 0:
+    r.errors.apply(log)
+    raise userError($r.errors.len & " resources failed to convert; nothing was written")
+  for f in r.written: log (if dry: "would write " else: "wrote ") & f
+  for f in r.deleted: log (if dry: "would delete " else: "deleted ") & f
+  log "extract: $1 files, $2 written, $3 deleted, $4 floats normalized$5" %
+      [$r.files.len, $r.written.len, $r.deleted.len, $r.normalized, if dry: " (dry run)" else: ""]
+  0
+
+proc runPack(args: Table[string, Value]): int =
+  let root = findRoot()
+  let outPath = args.optOr("--out", "")
+  let target = if outPath == "": defaultModPath(root) else: outPath
+  let ncsDir = args.optOr("--ncs", defaultNcsDir(root))
+  let dry = bool(args["--dry-run"])
+  let r = pack(root / "src", target, ncsDir, bool(args["--check"]), dry)
+  r.errors.apply(log)
+  r.notCanonical.apply(proc(f: string) = log f & ": not canonical")
+  if r.errors.len > 0:
+    raise userError($r.errors.len & " files failed to convert")
+  if r.notCanonical.len > 0:
+    raise userError($r.notCanonical.len & " files are not canonical", "run devbase extract")
+  log "pack: $1 resources$2" % [$r.entries, if dry: " (dry run, nothing written)" else: " -> " & target]
+  0
+
+proc versionText(): string =
+  result = "devbase " & Version
+  if NwnNimVersion != "": result.add "\nneverwinter.nim " & NwnNimVersion
+
+proc parseArgs(): Table[string, Value] =
+  # help=false: docopt would print help via quit(0) but writes usage errors itself; do both here.
+  try:
+    result = docopt(Usage, help = false, quit = false)
+  except DocoptExit as e:
+    stderr.writeLine e.usage
+    quit(2)
+  if bool(result["--help"]) or bool(result["-h"]):
+    stdout.write Usage
+    quit(0)
+  if bool(result["--version"]):
+    echo versionText()
+    quit(0)
+
+proc main() =
+  let args = parseArgs()
+  let debug = bool(args["--debug"])
+  try:
+    quit(if bool(args["extract"]): runExtract(args) else: runPack(args))
+  except CatchableError as e:
+    if debug: stderr.writeLine e.getStackTrace()
+    stderr.writeLine "Error: " & e.msg
+    if e of UserError and (ref UserError)(e).fix != "": stderr.writeLine "Fix: " & (ref UserError)(e).fix
+    quit(1)
+
+main()

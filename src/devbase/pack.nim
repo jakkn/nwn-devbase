@@ -1,0 +1,40 @@
+import std/[os, sequtils, algorithm, options]
+import neverwinter/[resref, restype]
+import layout, convert, modfile
+
+proc collect(srcDir: string): seq[tuple[path: string, rr: ResRef]] =
+  for f in walkDirRec(srcDir):
+    let rr = f.resRefFromSrcPath
+    if rr.isSome: result.add (f, rr.get)
+  result.sort(proc(a, b: auto): int = cmp(a.path, b.path))
+
+proc compiled(ncsDir: string, scripts: seq[ResRef]): seq[Entry] =
+  ## Every *.ncs in `ncsDir`; warns about ones whose source script is gone.
+  for f in walkFiles(ncsDir / "*.ncs"):
+    let rr = newResRef(f.splitFile.name, getResType("ncs"))
+    if newResRef(rr.resRef, getResType("nss")) notin scripts:
+      stderr.writeLine "warning: stale ", f, " has no source script"
+    result.add (rr, readFile(f))
+
+type PackResult* = object
+  errors*: seq[string]       ## files that failed to convert
+  notCanonical*: seq[string] ## with `check`: files that do not round-trip to identical yaml
+  entries*: int
+
+proc ok*(r: PackResult): bool = r.errors.len == 0 and r.notCanonical.len == 0
+
+proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false): PackResult =
+  ## The module is written only if nothing failed and not `dryRun`.
+  let files = collect(srcDir)
+  let gffs = files.filterIt(not it.rr.isScript)
+  let converted = yamlsToGff(gffs.mapIt(readFile(it.path)), check)
+  var entries: seq[Entry]
+  for i, g in gffs:
+    if converted[i].err != "": result.errors.add g.path & ": " & converted[i].err
+    elif converted[i].roundTripDiffers: result.notCanonical.add g.path
+    else: entries.add (g.rr, converted[i].data)
+  let scripts = files.filterIt(it.rr.isScript)
+  for s in scripts: entries.add (s.rr, readFile(s.path))
+  entries.add compiled(ncsDir, scripts.mapIt(it.rr))
+  result.entries = entries.len
+  if result.ok and not dryRun: writeMod(outPath, entries)
