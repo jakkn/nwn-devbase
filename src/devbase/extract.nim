@@ -7,17 +7,30 @@ type ExtractResult* = object
   errors*: seq[string]
   normalized*: int
 
-proc sourceFiles(srcDir: string, entries: seq[Entry], jobs: int): tuple[files: seq[tuple[path, data: string]], errors: seq[string], normalized: int] =
+type SourceFile = tuple[path, data: string, unchanged: bool] ## `data` is dropped when unchanged
+
+proc isCurrent(path, data: string): bool = fileExists(path) and readFile(path) == data
+
+proc sourceFiles(srcDir: string, entries: var seq[Entry], jobs: int): tuple[files: seq[SourceFile], errors: seq[string], normalized: int] =
   ## Scripts verbatim, GFF resources as yaml; everything else (e.g. .ncs) is ignored.
-  let gffs = entries.filterIt(it.data.isGff and not it.rr.isScript)
-  let yamls = gffsToYaml(gffs.mapIt((data: it.data, ext: it.rr.ext)), jobs)
-  for i, g in gffs:
-    if yamls[i].err != "": result.errors.add $g.rr & ": " & yamls[i].err
+  ## Takes the GFF data out of `entries`.
+  var rrs: seq[ResRef]
+  var items: seq[GffItem]
+  for e in entries.mitems:
+    if e.data.isGff and not e.rr.isScript:
+      rrs.add e.rr
+      items.add (data: move e.data, ext: e.rr.ext, current: srcPath(srcDir, e.rr))
+  var yamls = gffsToYaml(items, jobs)
+  for i, rr in rrs:
+    if yamls[i].err != "": result.errors.add $rr & ": " & yamls[i].err
     else:
-      result.files.add (srcPath(srcDir, g.rr), yamls[i].data)
+      result.files.add (srcPath(srcDir, rr), move yamls[i].data, yamls[i].unchanged)
       result.normalized += yamls[i].normalized
-  for e in entries.filterIt(it.rr.isScript):
-    result.files.add (srcPath(srcDir, e.rr), e.data)
+  for e in entries:
+    if e.rr.isScript:
+      let path = srcPath(srcDir, e.rr)
+      let same = isCurrent(path, e.data)
+      result.files.add (path, (if same: "" else: e.data), same)
 
 proc orphans(srcDir: string, keep: HashSet[string]): seq[string] =
   for dir in walkDir(srcDir):
@@ -25,14 +38,14 @@ proc orphans(srcDir: string, keep: HashSet[string]): seq[string] =
     for f in walkFiles(dir.path / "*"):
       if f.resRefFromSrcPath.isSome and f notin keep: result.add f
 
-proc isCurrent(path, data: string): bool = fileExists(path) and readFile(path) == data
-
 proc extract*(modPath, srcDir: string, dryRun = false, jobs = DefaultJobs): ExtractResult =
   ## Nothing is written or deleted if any resource failed to convert.
-  let (files, errors, normalized) = sourceFiles(srcDir, readMod(modPath), jobs)
+  var entries = readMod(modPath)
+  let (files, errors, normalized) = sourceFiles(srcDir, entries, jobs)
   result = ExtractResult(errors: errors, normalized: normalized, files: files.mapIt(it.path))
   if errors.len > 0: return
-  for f in files.filterIt(not isCurrent(it.path, it.data)):
+  for f in files:
+    if f.unchanged: continue
     result.written.add f.path
     if not dryRun:
       createDir(f.path.parentDir)

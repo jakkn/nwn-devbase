@@ -27,7 +27,7 @@ proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false, jobs = 
   ## The module is written only if nothing failed and not `dryRun`.
   let files = collect(srcDir)
   let gffs = files.filterIt(not it.rr.isScript)
-  var converted = yamlsToGff(gffs.mapIt(readFile(it.path)), check, jobs)
+  var converted = yamlsToGff(gffs.mapIt(it.path), check, jobs)
   var entries: seq[Entry]
   for i, g in gffs:
     if converted[i].err != "": result.errors.add g.path & ": " & converted[i].err
