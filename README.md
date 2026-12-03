@@ -34,8 +34,8 @@ Examples:
   devbase pack --check --dry-run       # CI: fail if any source isn't canonical
 
 Usage:
-  devbase extract [--mod=PATH] [-n] [-d]
-  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-n] [-d]
+  devbase extract [--mod=PATH] [-j N] [-n] [-d]
+  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-j N] [-n] [-d]
   devbase -h | --help | --version
 
 Options:
@@ -43,6 +43,7 @@ Options:
   --out=PATH     module to write (default: same as --mod)
   --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
   --check        fail if a source would be rewritten by extract
+  -j, --jobs=N   conversion threads (default: 4)
   -n, --dry-run  do everything except write or delete files
   -d, --debug    show stack traces
 

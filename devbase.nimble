@@ -5,5 +5,5 @@ license     = "MIT"
 srcDir      = "src"
 bin         = @["devbase"]
 
-requires "nim >= 2.0.0"
+requires "nim >= 2.2.14"
 requires "yaml >= 2.1.0"

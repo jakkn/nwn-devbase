@@ -6,8 +6,12 @@ on:
     tags: ['v*']
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   NIM_VERSION: '2.2.14'
+  NIM_SHA256: c1cbd106f9ff0c856e38abebd0ac9503c23aa3393174fcfc3307ee3b2bfe909a # nim-lang.org, nim-2.2.14-linux_x64.tar.xz.sha256
 
 jobs:
   build:
@@ -29,6 +33,7 @@ jobs:
           version=$src_version
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version=${GITHUB_REF_NAME#v}
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1; }
             base=${version%%-rc.*}
             if [ "$base" != "$src_version" ]; then
               echo "::error::Tag $GITHUB_REF_NAME has base version $base but src/devbase.nim says $src_version"
@@ -60,6 +65,7 @@ jobs:
         if: steps.cache-nim.outputs.cache-hit != 'true'
         run: |
           curl -fsSL -o nim.tar.xz "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz"
+          echo "$NIM_SHA256  nim.tar.xz" | sha256sum -c -
           mkdir -p ~/nim
           tar -xJf nim.tar.xz -C ~/nim --strip-components=1
 
@@ -78,7 +84,9 @@ jobs:
 
       - name: Build devbase
         working-directory: nwn-devbase
-        run: nim c -d:release -d:devbaseVersion=${{ steps.ver.outputs.version }} src/devbase.nim
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: nim c -d:release -d:devbaseVersion="$VERSION" src/devbase.nim
 
       - name: Build nwn_gff
         working-directory: neverwinter.nim
@@ -92,20 +100,24 @@ jobs:
 
       - name: Verify binaries
         working-directory: nwn-devbase
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           out=$(bin/devbase --version)
           echo "$out"
-          [ "$(echo "$out" | head -1)" = "devbase ${{ steps.ver.outputs.version }}" ]
+          [ "$(echo "$out" | head -1)" = "devbase $VERSION" ]
           bin/nwn_gff --help | head -3
 
       - name: Package
         working-directory: nwn-devbase
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          name=devbase-${{ steps.ver.outputs.version }}-linux-x86_64
+          name=devbase-$VERSION-linux-x86_64
           mkdir -p "dist/$name"
           cp bin/devbase bin/nwn_gff README.md "dist/$name/"
           [ -f LICENSE ] && cp LICENSE "dist/$name/" || true
-          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C dist -c "$name" | gzip -n > "dist/$name.tar.gz"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
           ls -l dist
 
