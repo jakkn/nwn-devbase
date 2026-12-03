@@ -1,4 +1,4 @@
-import std/[os, sequtils, algorithm, options]
+import std/[os, sequtils, algorithm, options, strutils]
 import neverwinter/[resref, restype]
 import layout, convert, modfile, project
 
@@ -38,7 +38,7 @@ proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false, jobs = 
   var converted = yamlsToGff(gffs.mapIt((it.path, it.rr.ext)), check, jobs)
   var entries: seq[Entry]
   for i, g in gffs:
-    if converted[i].err != "": result.errors.add g.path & ": " & converted[i].err
+    if converted[i].err != "": result.errors.add(if converted[i].err.startsWith(g.path): converted[i].err else: g.path & ": " & converted[i].err)
     elif converted[i].roundTripDiffers: result.notCanonical.add g.path
     else: entries.add (g.rr, move converted[i].data)
   let scripts = files.filterIt(it.rr.isScript)

@@ -52,7 +52,7 @@ proc migrate(oldSrc, newSrc: string) =
     if rr.get.isScript:
       copyFile(f, dest)
       continue
-    let root = gffRootFromYaml(modernize(readFile(f)))
+    let root = gffRootFromYaml(modernize(readFile(f)), f)
     discard root.normalize(rr.get.ext)
     writeFile(dest, root.toYaml)
 

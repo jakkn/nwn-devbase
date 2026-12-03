@@ -1,6 +1,6 @@
 import std/[os, strutils]
 
-# Path dependency on the local neverwinter.nim checkout (branch `yaml`, adds gffyaml).
+# Path dependency on the local neverwinter.nim checkout (branch `gff-yaml`, adds gffyaml).
 # Override with NWN_NIM_DIR. Its dependencies come from its nimble.paths.
 let nwnNim = getEnv("NWN_NIM_DIR", thisDir() / ".." / "neverwinter.nim")
 switch("path", nwnNim)

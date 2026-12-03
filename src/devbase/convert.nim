@@ -32,7 +32,7 @@ proc yamlToGff(item: YamlItem, check: bool): Converted {.raises: [].} =
     {.cast(gcsafe).}:
       setNativeEncoding("utf-8")
       let text = readFile(item.path) # read here, not upfront, so only `jobs` texts are in memory
-      let root = gffRootFromYaml(text)
+      let root = gffRootFromYaml(text, item.path)
       # extract would normalize the file, so a source that normalize changes is not canonical
       let differs = check and (root.normalize(item.ext) > 0 or root.toYaml != text)
       let io = newStringStream()

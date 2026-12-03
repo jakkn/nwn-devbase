@@ -5,7 +5,7 @@ Converts an NWN module (`.mod`) to diffable YAML sources and back. Nim rewrite o
 
 ## Build
 
-Needs Nim 2.2 and the `yaml` branch of neverwinter.nim, expected at `../neverwinter.nim`
+Needs Nim 2.2 and the `gff-yaml` branch of jakkn/neverwinter.nim, expected at `../neverwinter.nim`
 (override with `NWN_NIM_DIR`). Its dependencies come from its `nimble.paths`.
 
 ```bash
