@@ -41,6 +41,7 @@ proc modernize(text: string): string =
       .replace("type: cexolocstr}", "type: cexolocstring}")
       .replace("type: cexolocstr\n", "type: cexolocstring\n")
       .replace("type: cexostr,", "type: cexostring,")
+      .replace("value: !binary ", "value: ")  # VOID data was base64 under the !binary tag
       .padDataType
 
 proc migrate(oldSrc, newSrc: string) =
