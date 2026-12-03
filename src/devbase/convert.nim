@@ -12,6 +12,8 @@ type Converted* = object
 type GffItem* = tuple[data, ext, current: string]
   ## A gff to convert, and the path of the yaml file it replaces (or "").
 
+type YamlItem* = tuple[path, ext: string]
+
 # The gff and yaml procs are not annotated gcsafe but touch no shared state.
 proc gffToYaml(item: GffItem): Converted {.raises: [].} =
   try:
@@ -25,15 +27,17 @@ proc gffToYaml(item: GffItem): Converted {.raises: [].} =
   except Exception as e:
     result = Converted(err: e.msg)
 
-proc yamlToGff(path: string, check: bool): Converted {.raises: [].} =
+proc yamlToGff(item: YamlItem, check: bool): Converted {.raises: [].} =
   try:
     {.cast(gcsafe).}:
       setNativeEncoding("utf-8")
-      let text = readFile(path) # read here, not upfront, so only `jobs` texts are in memory
+      let text = readFile(item.path) # read here, not upfront, so only `jobs` texts are in memory
       let root = gffRootFromYaml(text)
+      # extract would normalize the file, so a source that normalize changes is not canonical
+      let differs = check and (root.normalize(item.ext) > 0 or root.toYaml != text)
       let io = newStringStream()
       io.write(root)
-      Converted(data: io.data, roundTripDiffers: check and root.toYaml != text)
+      Converted(data: io.data, roundTripDiffers: differs)
   except Exception as e:
     Converted(err: e.msg)
 
@@ -60,15 +64,20 @@ proc parallel(count, jobs: int, ctx: pointer, run: proc(ctx: pointer, i: int) {.
   ## passing raced under ORC and corrupted strings).
   var job = Job(count: count, ctx: ctx, run: run)
   var threads = newSeq[Thread[ptr Job]](max(1, min([jobs, countProcessors(), count])))
-  for t in threads.mitems: createThread(t, worker, addr job)
-  joinThreads(threads)
+  var started = 0
+  try:
+    for t in threads.mitems:
+      createThread(t, worker, addr job)
+      inc started
+  finally: # workers use `job` and the caller's data, so never leave without joining them
+    for i in 0 ..< started: joinThread(threads[i])
 
 type
   GffCtx = object
     items: ptr UncheckedArray[GffItem]
     results: ptr UncheckedArray[Converted]
   YamlCtx = object
-    paths: ptr UncheckedArray[string]
+    items: ptr UncheckedArray[YamlItem]
     results: ptr UncheckedArray[Converted]
     check: bool
 
@@ -79,7 +88,7 @@ proc gffAt(ctx: pointer, i: int) {.nimcall, gcsafe, raises: [].} =
 
 proc yamlAt(ctx: pointer, i: int) {.nimcall, gcsafe, raises: [].} =
   let c = cast[ptr YamlCtx](ctx)
-  c.results[i] = yamlToGff(c.paths[i], c.check)
+  c.results[i] = yamlToGff(c.items[i], c.check)
 
 proc gffsToYaml*(items: var seq[GffItem], jobs = DefaultJobs): seq[Converted] =
   ## Empties the `data` of `items` as they are converted.
@@ -89,9 +98,9 @@ proc gffsToYaml*(items: var seq[GffItem], jobs = DefaultJobs): seq[Converted] =
                  results: cast[ptr UncheckedArray[Converted]](addr result[0]))
   parallel(items.len, jobs, addr c, gffAt)
 
-proc yamlsToGff*(paths: seq[string], check: bool, jobs = DefaultJobs): seq[Converted] =
-  result = newSeq[Converted](paths.len)
-  if paths.len == 0: return
-  var c = YamlCtx(paths: cast[ptr UncheckedArray[string]](unsafeAddr paths[0]),
+proc yamlsToGff*(items: seq[YamlItem], check: bool, jobs = DefaultJobs): seq[Converted] =
+  result = newSeq[Converted](items.len)
+  if items.len == 0: return
+  var c = YamlCtx(items: cast[ptr UncheckedArray[YamlItem]](unsafeAddr items[0]),
                   results: cast[ptr UncheckedArray[Converted]](addr result[0]), check: check)
-  parallel(paths.len, jobs, addr c, yamlAt)
+  parallel(items.len, jobs, addr c, yamlAt)

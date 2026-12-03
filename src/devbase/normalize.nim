@@ -12,7 +12,7 @@ proc normalized(label: string, f: GffField): bool =
   of GffFieldKind.Float:
     let v = f.getValue(GffFloat)
     let a =
-      if label in AngleLabels and abs(v) >= PI - AngleTolerance: GffFloat(PI)
+      if label in AngleLabels and abs(abs(v) - PI) <= AngleTolerance: GffFloat(PI)
       elif v == 0.0: 0.0'f32
       else: v
     result = cast[uint32](a) != cast[uint32](v)

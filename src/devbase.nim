@@ -1,4 +1,4 @@
-import std/[os, strutils, tables, sequtils]
+import std/[os, strutils, tables, sequtils, algorithm]
 import docopt
 import devbase/[extract, pack, project, convert]
 
@@ -42,7 +42,10 @@ proc optOr(args: Table[string, Value], key, default: string): string =
 proc jobs(args: Table[string, Value]): int =
   let s = optOr(args, "--jobs", $DefaultJobs)
   result = try: parseInt(s) except ValueError: 0
-  if result < 1: raise userError("--jobs must be a positive number, got " & s, "Pass e.g. --jobs=4.")
+  if result < 1:
+    stderr.writeLine "Error: --jobs must be a positive number, got " & s
+    stderr.writeLine "Run devbase --help for usage."
+    quit(2)
 
 proc runExtract(args: Table[string, Value]): int =
   let root = findRoot()
@@ -55,6 +58,9 @@ proc runExtract(args: Table[string, Value]): int =
   if r.errors.len > 0:
     r.errors.apply(log)
     raise userError($r.errors.len & " resources failed to convert; nothing was written")
+  if r.ignored.len > 0:
+    let parts = toSeq(r.ignored.pairs).sortedByIt(it[0]).mapIt(it[0] & " x" & $it[1])
+    log "warning: ignored " & $toSeq(r.ignored.values).foldl(a + b) & " resources: " & parts.join(", ") & " (the next pack would drop them)"
   for f in r.written: log (if dry: "would write " else: "wrote ") & f
   for f in r.deleted: log (if dry: "would delete " else: "deleted ") & f
   log "extract: $1 files, $2 written, $3 deleted, $4 floats normalized$5" %
@@ -94,6 +100,7 @@ proc parseArgs(): Table[string, Value] =
   if bool(result["--version"]):
     echo versionText()
     quit(0)
+  discard jobs(result) # validate early: a bad value is a usage error
 
 proc main() =
   let args = parseArgs()

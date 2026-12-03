@@ -1,4 +1,4 @@
-import std/[os, strutils, options]
+import std/[os, strutils, options, sequtils]
 import neverwinter/[resref, restype]
 
 type Entry* = tuple[rr: ResRef, data: string]
@@ -19,8 +19,7 @@ proc srcPath*(srcDir: string, rr: ResRef): string =
   if rr.isScript: srcDir / ext / rr.resRef & "." & ext
   else: srcDir / ext / rr.resRef & ymlSuffix(ext)
 
-proc resRefFromSrcPath*(path: string): Option[ResRef] =
-  ## Inverse of srcPath; none for files that are not module sources.
+proc parseSrcPath(path: string): Option[ResRef] =
   let (dir, name, ext) = path.splitFile
   let typeExt = dir.lastPathPart
   if ext == ".nss" and typeExt == NssExt:
@@ -30,3 +29,13 @@ proc resRefFromSrcPath*(path: string): Option[ResRef] =
   let rt = lookupResType(typeExt)
   if rt.isNone or base.len == 0: return none ResRef
   some newResRef(base, rt.get)
+
+proc resRefFromSrcPath*(path: string): Option[ResRef] =
+  ## Inverse of srcPath; none for files that are not module sources
+  ## (including names that are not valid resrefs, e.g. longer than 16 characters).
+  try: parseSrcPath(path)
+  except ValueError: none ResRef
+
+proc isSafeName*(rr: ResRef): bool =
+  ## False for names that would escape their `src/<ext>/` directory.
+  rr.resRef.len > 0 and not rr.resRef.anyIt(it in {'/', '\\', '\0'}) and ".." notin rr.resRef
