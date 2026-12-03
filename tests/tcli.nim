@@ -47,7 +47,7 @@ suite "cli":
   test "--version":
     let r = run(repo, "--version")
     check r.code == 0
-    check r.stdoutOf.startsWith("devbase 0.1.0")
+    check r.stdoutOf.startsWith("devbase 3.0.0")
 
   test "pack from a subdirectory finds the root":
     let r = run(repo / "src" / "nss", "pack")
