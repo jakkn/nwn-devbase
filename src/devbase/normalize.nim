@@ -3,8 +3,9 @@ import neverwinter/gff
 
 const AngleLabels = ["Bearing", "Orientation"]
 # The toolset flips angles between +PI and -PI, which is the same rotation. Anything within
-# 0.001 rad (0.06 degrees) of +-PI is written as +PI so that it stops showing up in diffs.
-const AngleTolerance = 0.001
+# 1e-4 rad of +-PI is written as +PI so that it stops showing up in diffs. That covers every
+# value that is PI after rounding to 4 decimals (3.1416, 3.1415) but not real angles like 3.1414.
+const AngleTolerance = 1e-4
 
 proc normalized(label: string, f: GffField): bool =
   ## Rewrites `f` in place if it holds float sign noise; returns whether it did.

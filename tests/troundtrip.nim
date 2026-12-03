@@ -67,6 +67,21 @@ suite "normalize":
     root["Bearing", GffFloat] = -3.1415927
     check root.normalize("utc") == 1
 
+  test "angle snapping boundary":
+    let pi = newGffRoot()
+    pi["Bearing", GffFloat] = GffFloat(PI) # already canonical
+    check pi.normalize("utc") == 0
+    for v in [3.1415'f32, -3.1415, -3.14159265, 3.1416, -3.1416]:
+      let root = newGffRoot()
+      root["Bearing", GffFloat] = v
+      check root.normalize("utc") == 1
+      check root["Bearing", GffFloat] == GffFloat(PI)
+    for v in [3.1414'f32, -3.1414, 3.1413, -3.1413]:
+      let root = newGffRoot()
+      root["Bearing", GffFloat] = v
+      check root.normalize("utc") == 0
+      check root["Bearing", GffFloat] == v
+
   test "Mod_ID and area Version are stripped":
     let ifo = newGffRoot("IFO ")
     ifo["Mod_ID", GffDword] = 5
