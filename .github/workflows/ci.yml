@@ -102,6 +102,12 @@ jobs:
         working-directory: neverwinter.nim
         run: nim c -d:release -o:"$GITHUB_WORKSPACE/nwn-devbase/bin/nwn_gff" nwn_gff.nim
 
+      - name: Test neverwinter.nim YAML against yq
+        working-directory: neverwinter.nim
+        run: |
+          yq --version
+          for t in tests/gff/tyaml*.nim; do nim c -r -d:yqCheck "$t"; done
+
       - name: Test
         working-directory: nwn-devbase
         run: |
