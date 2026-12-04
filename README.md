@@ -82,3 +82,7 @@ It is for one-time use, to move open branches over; scripts (`.nss`) are copied 
 nim c -d:release -o:bin/migrate tools/migrate.nim
 bin/migrate OLD_SRC NEW_SRC
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Release tarballs also include `nwn_gff`, built from neverwinter.nim (MIT, `LICENSE.neverwinter.nim`).

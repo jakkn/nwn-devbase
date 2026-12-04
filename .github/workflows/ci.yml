@@ -134,7 +134,8 @@ jobs:
           name=devbase-$VERSION-linux-x86_64
           mkdir -p "dist/$name"
           cp bin/devbase bin/nwn_gff README.md "dist/$name/"
-          [ -f LICENSE ] && cp LICENSE "dist/$name/" || true
+          cp LICENSE "dist/$name/"
+          cp ../neverwinter.nim/LICENCE "dist/$name/LICENSE.neverwinter.nim"
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C dist -c "$name" | gzip -n > "dist/$name.tar.gz"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
           ls -l dist
