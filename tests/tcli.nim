@@ -8,8 +8,9 @@ const
 
 proc run(dir, args: string): tuple[output: string, code: int] =
   ## stdout and stderr are captured separately by redirecting stderr to a file.
-  let err = getTempDir() / "devbase-cli-stderr"
+  let err = getTempDir() / ("devbase-cli-stderr-" & $getCurrentProcessId())
   let (o, c) = execCmdEx("cd " & quoteShell(dir) & " && " & quoteShell(Bin) & " " & args & " 2>" & quoteShell(err))
+  defer: removeFile err
   (o & "\0" & readFile(err), c)
 
 proc stdoutOf(r: tuple[output: string, code: int]): string = r.output.split('\0')[0]

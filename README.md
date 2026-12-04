@@ -31,7 +31,8 @@ devbase — convert an NWN module to diffable YAML sources and back
 Examples:
   devbase extract                      # .mod → src/
   devbase pack                         # src/ + compiled scripts → .mod
-  devbase pack --check --dry-run       # CI: fail if any source isn't canonical
+  devbase pack --check --dry-run       # CI: fail if any source isn't canonical, write nothing
+  devbase pack --check                 # same check, then write the module if it passes
 
 Usage:
   devbase extract [--mod=PATH] [-j N] [-n] [-d]
@@ -42,7 +43,8 @@ Options:
   --mod=PATH     module to read  (default: from .nwnproject/devbase.yml)
   --out=PATH     module to write (default: same as --mod)
   --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
-  --check        fail if a source would be rewritten by extract
+  --check        fail if a source would be rewritten by extract; still writes the module
+                 when the check passes, unless --dry-run is given
   -j, --jobs=N   conversion threads (default: 4)
   -n, --dry-run  do everything except write or delete files
   -d, --debug    show stack traces
@@ -50,6 +52,13 @@ Options:
 Exit codes: 0 ok, 1 error or check failed, 2 usage error.
 Run from anywhere inside the module repository.
 ```
+
+`extract` deletes every source file under `src/<ext>/` that is not in the module, so work not yet packed is lost
+(files outside those directories, like `src/CLAUDE.md`, are kept). Run `devbase extract --dry-run` first to see what
+would be written and deleted.
+
+`pack` fails, writing nothing, if two sources map to the same resource ignoring case (`ZZDup.utw.yml` and
+`zzdup.utw.yml`).
 
 ## Configuration
 
@@ -62,10 +71,14 @@ module: My Module
 The default module file is `server/modules/<module>.mod`. The root is the nearest parent directory containing
 `.nwnproject/`; default paths are relative to it, explicit `--mod`, `--out` and `--ncs` paths to the current directory.
 
-## Exit codes
+## Migrating old sources
 
-| Code | Meaning |
-| --- | --- |
-| 0 | ok |
-| 1 | error, or `--check` found a non-canonical source |
-| 2 | usage error |
+`tools/migrate.nim` converts the yaml sources of the old Ruby nwn-lib devbase to this format: drops the
+`!nwn-lib.elv.es,2013-07:struct` tags, moves locstring `str_ref` to `value.id`, renames the `cexostr` /
+`cexolocstr` types, untags `!binary` VOID data, pads the root `__data_type` to 4 characters and normalizes the result.
+It is for one-time use, to move open branches over; scripts (`.nss`) are copied unchanged.
+
+```bash
+nim c -d:release -o:bin/migrate tools/migrate.nim
+bin/migrate OLD_SRC NEW_SRC
+```

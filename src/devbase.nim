@@ -14,7 +14,8 @@ devbase — convert an NWN module to diffable YAML sources and back
 Examples:
   devbase extract                      # .mod → src/
   devbase pack                         # src/ + compiled scripts → .mod
-  devbase pack --check --dry-run       # CI: fail if any source isn't canonical
+  devbase pack --check --dry-run       # CI: fail if any source isn't canonical, write nothing
+  devbase pack --check                 # same check, then write the module if it passes
 
 Usage:
   devbase extract [--mod=PATH] [-j N] [-n] [-d]
@@ -25,7 +26,8 @@ Options:
   --mod=PATH     module to read  (default: from .nwnproject/devbase.yml)
   --out=PATH     module to write (default: same as --mod)
   --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
-  --check        fail if a source would be rewritten by extract
+  --check        fail if a source would be rewritten by extract; still writes the module
+                 when the check passes, unless --dry-run is given
   -j, --jobs=N   conversion threads (default: 4)
   -n, --dry-run  do everything except write or delete files
   -d, --debug    show stack traces

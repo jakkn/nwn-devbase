@@ -2,12 +2,18 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [master]
     tags: ['v*']
   pull_request:
 
 permissions:
   contents: read
+
+# Push runs only on master and tags; branches are covered by pull_request, so a PR push runs once.
+# A newer push cancels the older run of the same ref, except tags, so a release is never interrupted.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   NIM_VERSION: '2.2.14'
@@ -30,6 +36,11 @@ jobs:
         run: |
           src_version=$(sed -n 's/^  SourceVersion = "\(.*\)"$/\1/p' src/devbase.nim)
           [ -n "$src_version" ] || { echo "::error::SourceVersion not found in src/devbase.nim"; exit 1; }
+          nimble_version=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' devbase.nimble)
+          if [ "$nimble_version" != "$src_version" ]; then
+            echo "::error::devbase.nimble says $nimble_version but src/devbase.nim says $src_version"
+            exit 1
+          fi
           version=$src_version
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version=${GITHUB_REF_NAME#v}
@@ -52,7 +63,6 @@ jobs:
           repository: jakkn/neverwinter.nim
           ref: ${{ steps.pin.outputs.sha }}
           path: neverwinter.nim
-          fetch-depth: 0
 
       - name: Cache Nim
         id: cache-nim
@@ -97,6 +107,8 @@ jobs:
         run: |
           nim c -r tests/troundtrip.nim
           nim c -r tests/tcli.nim
+          nim c -r tests/tmigrate.nim
+          nim c -o:bin/migrate tools/migrate.nim
 
       - name: Verify binaries
         working-directory: nwn-devbase

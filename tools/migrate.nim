@@ -1,6 +1,6 @@
 ## One-off migration of the old nwn-lib (Ruby devbase) yaml sources to the current format.
 ## Usage: migrate OLD_SRC NEW_SRC
-import std/[os, strutils, options, monotimes, times]
+import std/[os, strutils, sequtils, options, monotimes, times]
 import neverwinter/[gffyaml, util]
 import ../src/devbase/[layout, normalize]
 
@@ -27,6 +27,7 @@ proc moveStrRefs(text: string): string =
     if l.strip.startsWith("str_ref: "):
       let indent = l.len - l.strip.len
       let id = l.strip["str_ref: ".len .. ^1]
+      if i + 1 >= lines.len: raise newException(ValueError, "str_ref on the last line, no value follows: " & l)
       let value = lines[i + 1]
       lines[i + 1] =
         if value.endsWith("{}"): value[0 ..< value.len - 2] & "{id: " & id & "}"
@@ -35,12 +36,32 @@ proc moveStrRefs(text: string): string =
     else: inc i
   lines.join("\n")
 
-proc modernize(text: string): string =
+proc renameType*(line, oldName, newName: string): string =
+  ## Renames `type: oldName` only where it is the `type` key of a mapping: at the start of the line
+  ## (after indent and an optional `- `) or after `{` / `, `, and followed by `,`, `}` or the line end.
+  ## Text inside values (`name: "type: cexostr"`) is left alone.
+  let pat = "type: " & oldName
+  var i = 0
+  while true:
+    let at = line.find(pat, i)
+    if at < 0: break
+    let stop = at + pat.len
+    let before = line[0 ..< at].strip(leading = false)
+    let keyPos = before.len == 0 or before.strip == "-" or before.endsWith("{") or before.endsWith(",")
+    let endPos = stop == line.len or line[stop] in {',', '}'}
+    if keyPos and endPos:
+      return line[0 ..< at] & "type: " & newName & line[stop .. ^1]
+    i = stop
+  line
+
+proc renameTypes*(text, oldName, newName: string): string =
+  text.splitLines.mapIt(it.renameType(oldName, newName)).join("\n")
+
+proc modernize*(text: string): string =
   text.moveStrRefs.replace("--- " & StructTag.strip & "\n", "")
       .replace(StructTag, "")
-      .replace("type: cexolocstr}", "type: cexolocstring}")
-      .replace("type: cexolocstr\n", "type: cexolocstring\n")
-      .replace("type: cexostr,", "type: cexostring,")
+      .renameTypes("cexolocstr", "cexolocstring")
+      .renameTypes("cexostr", "cexostring")
       .replace("value: !binary ", "value: ")  # VOID data was base64 under the !binary tag
       .padDataType
 
@@ -64,4 +85,4 @@ proc main() =
   migrate(paramStr(1), paramStr(2))
   echo "migrated in ", (getMonoTime() - t).inMilliseconds, " ms"
 
-main()
+when isMainModule: main()

@@ -28,6 +28,16 @@ suite "pack and extract":
     discard pack(Fixtures, work / "c.mod", ncsDir, check = false)
     check readFile(work / "b.mod") == readFile(work / "c.mod")
 
+  test "pack rejects sources that differ only in case":
+    let dup = work / "dupsrc"
+    copyDir(Fixtures, dup)
+    copyFile(dup / "utw" / "waypoint002.utw.yml", dup / "utw" / "ZZDup.utw.yml")
+    copyFile(dup / "utw" / "waypoint002.utw.yml", dup / "utw" / "zzdup.utw.yml")
+    let r = pack(dup, work / "dup.mod", ncsDir, check = false)
+    check r.errors.len == 1
+    check "case-insensitive" in r.errors[0]
+    check not fileExists(work / "dup.mod")
+
   test "extract deletes only orphaned sources":
     writeFile(work / "src" / "utw" / "gone.utw.yml", "x")
     writeFile(work / "src" / "CLAUDE.md", "keep")
