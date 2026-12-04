@@ -1,4 +1,4 @@
-import std/[streams, atomics, cpuinfo, os]
+import std/[streams, atomics, cpuinfo, os, strutils]
 import neverwinter/[gff, gffyaml, util]
 import normalize
 
@@ -6,6 +6,7 @@ type Converted* = object
   data*: string
   err*: string
   roundTripDiffers*: bool
+  crlfOnly*: bool ## with roundTripDiffers: the source equals the canonical yaml except for CRLF line endings
   normalized*: int ## float fields rewritten by normalize
   unchanged*: bool ## gffsToYaml: the yaml equals the file at `current`, so `data` was dropped
 
@@ -34,10 +35,13 @@ proc yamlToGff(item: YamlItem, check: bool): Converted {.raises: [].} =
       let text = readFile(item.path) # read here, not upfront, so only `jobs` texts are in memory
       let root = gffRootFromYaml(text, item.path)
       # extract would normalize the file, so a source that normalize changes is not canonical
-      let differs = check and (root.normalize(item.ext) > 0 or root.toYaml != text)
+      let normalized = check and root.normalize(item.ext) > 0
+      let canonical = if check: root.toYaml else: ""
+      let differs = check and (normalized or canonical != text)
       let io = newStringStream()
       io.write(root)
-      Converted(data: io.data, roundTripDiffers: differs)
+      Converted(data: io.data, roundTripDiffers: differs,
+                crlfOnly: differs and not normalized and text.replace("\r\n", "\n") == canonical)
   except Exception as e:
     Converted(err: e.msg)
 

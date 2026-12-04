@@ -14,6 +14,7 @@ suite "pack and extract":
   createDir work
   let ncsDir = work / "ncs"
   createDir ncsDir
+  writeFile(ncsDir / "test_hello.ncs", "NCS V1.0B")
 
   test "pack --check accepts canonical sources":
     check pack(Fixtures, work / "a.mod", ncsDir, check = true).ok
@@ -44,6 +45,102 @@ suite "pack and extract":
     discard extract(work / "a.mod", work / "src")
     check not fileExists(work / "src" / "utw" / "gone.utw.yml")
     check fileExists(work / "src" / "CLAUDE.md")
+
+suite "source layout":
+  let work = getTempDir() / "devbase-test-layout"
+  removeDir work
+  createDir work
+  let ncsDir = work / "ncs"
+  createDir ncsDir
+  writeFile(ncsDir / "test_hello.ncs", "NCS V1.0B")
+
+  proc fresh(name: string): string =
+    result = work / name
+    removeDir result
+    copyDir(Fixtures, result)
+
+  proc packErrors(src: string): seq[string] =
+    let r = pack(src, work / "x.mod", ncsDir, check = false)
+    check not fileExists(work / "x.mod")
+    r.errors
+
+  test "files directly in src/ are ignored":
+    let src = fresh("top")
+    writeFile(src / "CLAUDE.md", "docs")
+    check pack(src, work / "t.mod", ncsDir, check = false).ok
+    check scanSrc(src).problems.len == 0
+
+  test "invalid entries in a source folder are errors naming the path and reason":
+    let cases = [
+      ("utw" / "a.utw.yaml", "wrong extension"),
+      ("utw" / "abcdefghijklmnopq.utw.yml", "longer than 16"),
+      ("utc" / "foo.utw.yml", "does not match its folder"),
+      ("utw" / "nested" / "b.utw.yml", "nested directories"),
+      ("nope" / "c.utw.yml", "unknown resource type folder"),
+      ("nss" / "d.nss.yml", "wrong extension"),
+      ("utw" / "notes.txt", "wrong extension")]
+    for (rel, reason) in cases:
+      let src = fresh("bad")
+      createDir (src / rel).parentDir
+      writeFile(src / rel, "x")
+      let errs = packErrors(src)
+      check errs.len == 1
+      check errs[0].contains(if reason.startsWith("nested") or reason.startsWith("unknown"): (src / rel).parentDir else: src / rel)
+      check reason in errs[0]
+
+  test "symlinks are not supported, for files and directories":
+    let src = fresh("links")
+    createSymlink(src / "utw" / "waypoint002.utw.yml", src / "utw" / "link.utw.yml")
+    createDir work / "elsewhere"
+    createSymlink(work / "elsewhere", src / "utc")
+    let errs = packErrors(src)
+    check errs.len == 2
+    check errs.allIt("symlinks are not supported" in it)
+    check errs.anyIt((src / "utc") in it) and errs.anyIt("link.utw.yml" in it)
+
+  test "leftover tmp files are ignored by pack and removed by extract":
+    let src = fresh("tmp")
+    let stale = src / "utw" / "waypoint002.utw.yml.12345.tmp"
+    writeFile(stale, "partial")
+    writeFile(src / "nss" / "test_hello.nss.999.tmp", "partial")
+    writeFile(src / "utw" / "other.txt.tmp", "kept: not devbase naming")
+    check pack(src, work / "tmp.mod", ncsDir, check = false).ok
+    check extract(work / "tmp.mod", src, dryRun = true).deleted.len == 0
+    check fileExists(stale)
+    check extract(work / "tmp.mod", src).errors.len == 0
+    check not fileExists(stale) and not fileExists(src / "nss" / "test_hello.nss.999.tmp")
+    check fileExists(src / "utw" / "other.txt.tmp")
+
+  test "extract leaves unrecognised entries alone":
+    let src = fresh("keep")
+    writeFile(src / "utw" / "a.utw.yaml", "x")
+    let r = extract(work / "tmp.mod", src)
+    check r.unrecognised.len == 1
+    check fileExists(src / "utw" / "a.utw.yaml")
+
+  test "extract reports a write failure as stopped part-way":
+    let src = fresh("fail")
+    removeDir src / "utw"
+    writeFile(src / "utw", "a file where the folder should be")
+    expect ExtractStopped: discard extract(work / "tmp.mod", src)
+
+  test "missing compiled scripts are an error unless --no-ncs semantics are requested":
+    let src = fresh("noncs")
+    expect UserError: discard pack(src, work / "n.mod", work / "nosuchdir", check = false)
+    expect UserError: discard pack(src, work / "n.mod", work / "src-empty", check = false)
+    check not fileExists(work / "n.mod")
+    check pack(src, work / "n.mod", work / "nosuchdir", check = false, noNcs = true).ok
+    check readMod(work / "n.mod").allIt(it.rr.ext != "ncs")
+
+  test "pack --check recognises CRLF-only differences":
+    let src = fresh("crlf")
+    let f = src / "utw" / "waypoint002.utw.yml"
+    writeFile(f, readFile(f).replace("\n", "\r\n"))
+    let r = pack(src, work / "crlf.mod", ncsDir, check = true)
+    check r.notCanonical == @[f]
+    check r.crlf == @[f]
+    writeFile(f, readFile(f).replace("\r\n", "\n") & "# comment\n")
+    check pack(src, work / "crlf.mod", ncsDir, check = true).crlf.len == 0
 
 suite "normalize":
   test "float sign noise":

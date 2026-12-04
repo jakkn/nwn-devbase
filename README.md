@@ -36,13 +36,14 @@ Examples:
 
 Usage:
   devbase extract [--mod=PATH] [-j N] [-n] [-d]
-  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-j N] [-n] [-d]
+  devbase pack [--out=PATH] [--ncs=DIR | --no-ncs] [--check] [-j N] [-n] [-d]
   devbase -h | --help | --version
 
 Options:
   --mod=PATH     module to read  (default: from .nwnproject/devbase.yml)
   --out=PATH     module to write (default: same as --mod)
-  --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
+  --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff); pack fails if there are none
+  --no-ncs       pack without compiled scripts
   --check        fail if a source would be rewritten by extract; still writes the module
                  when the check passes, unless --dry-run is given
   -j, --jobs=N   conversion threads (default: 4)
@@ -56,6 +57,17 @@ Run from anywhere inside the module repository.
 `extract` deletes every source file under `src/<ext>/` that is not in the module, so work not yet packed is lost
 (files outside those directories, like `src/CLAUDE.md`, are kept). Run `devbase extract --dry-run` first to see what
 would be written and deleted.
+
+Files directly in `src/` (like `CLAUDE.md`) are ignored. Everything inside a `src/<ext>/` folder must be a source
+for that folder (`<name>.<ext>.yml`, or `<name>.nss` in `nss/`, name at most 16 characters); `pack` fails, naming the
+path and reason, on a wrong extension or file type, a too long name, a nested directory, an unknown folder, a
+symlink or anything that is not a regular file. `*.tmp` files left by an interrupted run are ignored by `pack` and
+removed by `extract`. If `extract` fails while writing it says so: `src/` is then partly updated; fix the cause and
+run it again.
+
+`pack` also fails if there are scripts but no compiled `.ncs` in the `--ncs` directory: compile first, or pass
+`--no-ncs` to pack without compiled scripts. With `--check`, a source that differs only by CRLF line endings is
+reported as such (check git's `core.autocrlf` / `.gitattributes`); CRLF is never accepted as canonical.
 
 `pack` fails, writing nothing, if two sources map to the same resource ignoring case (`ZZDup.utw.yml` and
 `zzdup.utw.yml`).

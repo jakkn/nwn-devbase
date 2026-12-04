@@ -19,13 +19,14 @@ Examples:
 
 Usage:
   devbase extract [--mod=PATH] [-j N] [-n] [-d]
-  devbase pack [--out=PATH] [--ncs=DIR] [--check] [-j N] [-n] [-d]
+  devbase pack [--out=PATH] [--ncs=DIR | --no-ncs] [--check] [-j N] [-n] [-d]
   devbase -h | --help | --version
 
 Options:
   --mod=PATH     module to read  (default: from .nwnproject/devbase.yml)
   --out=PATH     module to write (default: same as --mod)
-  --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff)
+  --ncs=DIR      compiled scripts (default: .nwnproject/cache/gff); pack fails if there are none
+  --no-ncs       pack without compiled scripts
   --check        fail if a source would be rewritten by extract; still writes the module
                  when the check passes, unless --dry-run is given
   -j, --jobs=N   conversion threads (default: 4)
@@ -35,6 +36,10 @@ Options:
 Exit codes: 0 ok, 1 error or check failed, 2 usage error.
 Run from anywhere inside the module repository.
 """
+
+const
+  CrlfHint = "has CRLF line endings; devbase writes LF (check git's core.autocrlf / .gitattributes)"
+  StoppedLine = "extract stopped part-way: src/ is partly updated, fix the cause and run extract again"
 
 proc log(line: string) = stderr.writeLine line
 
@@ -60,6 +65,7 @@ proc runExtract(args: Table[string, Value]): int =
   if r.errors.len > 0:
     r.errors.apply(log)
     raise userError($r.errors.len & " resources failed to convert; nothing was written")
+  r.unrecognised.apply(proc(f: string) = log "warning: left alone, not a source: " & f)
   if r.ignored.len > 0:
     let parts = toSeq(r.ignored.pairs).sortedByIt(it[0]).mapIt(it[0] & " x" & $it[1])
     log "warning: ignored " & $toSeq(r.ignored.values).foldl(a + b) & " resources: " & parts.join(", ") & " (the next pack would drop them)"
@@ -75,13 +81,15 @@ proc runPack(args: Table[string, Value]): int =
   let target = if outPath == "": defaultModPath(root) else: outPath
   let ncsDir = args.optOr("--ncs", defaultNcsDir(root))
   let dry = bool(args["--dry-run"])
-  let r = pack(root / "src", target, ncsDir, bool(args["--check"]), dry, jobs(args))
+  let r = pack(root / "src", target, ncsDir, bool(args["--check"]), dry, jobs(args), bool(args["--no-ncs"]))
   r.errors.apply(log)
-  r.notCanonical.apply(proc(f: string) = log f & ": not canonical")
+  r.notCanonical.apply(proc(f: string) =
+    log f & ": " & (if f in r.crlf: CrlfHint else: "not canonical"))
   if r.errors.len > 0:
-    raise userError($r.errors.len & " files failed to convert")
+    raise userError($r.errors.len & " errors in the sources; nothing was written")
   if r.notCanonical.len > 0:
-    raise userError($r.notCanonical.len & " files are not canonical", "run devbase extract")
+    let fix = if r.crlf.len == r.notCanonical.len: "" else: "run devbase extract"
+    raise userError($r.notCanonical.len & " files are not canonical", fix)
   log "pack: $1 resources$2" % [$r.entries, if dry: " (dry run, nothing written)" else: " -> " & target]
   0
 
@@ -109,6 +117,10 @@ proc main() =
   let debug = bool(args["--debug"])
   try:
     quit(if bool(args["extract"]): runExtract(args) else: runPack(args))
+  except ExtractStopped as e:
+    stderr.writeLine "Error: " & e.msg
+    stderr.writeLine StoppedLine
+    quit(1)
   except CatchableError as e:
     if debug: stderr.writeLine e.getStackTrace()
     stderr.writeLine "Error: " & e.msg

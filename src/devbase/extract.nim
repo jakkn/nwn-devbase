@@ -1,12 +1,15 @@
-import std/[os, sets, sequtils, options, tables]
+import std/[os, sets, sequtils, tables]
 import neverwinter/resref
 import layout, convert, modfile, project
 
 type ExtractResult* = object
   files*, written*, deleted*: seq[string] ## `written` and `deleted` are what changed (or would, on dry run)
   errors*: seq[string]
+  unrecognised*: seq[string] ## entries in src/ subdirectories that are not sources; left alone
   ignored*: CountTable[string] ## resources that are not sources, by extension; the next pack would drop them
   normalized*: int
+
+type ExtractStopped* = object of CatchableError ## writing failed part-way, src/ is partly updated
 
 type SourceFile = tuple[path, data: string, unchanged: bool] ## `data` is dropped when unchanged
 
@@ -36,7 +39,7 @@ proc sourceFiles(srcDir: string, entries: var seq[Entry], jobs: int): tuple[file
       result.files.add (path, (if same: "" else: e.data), same)
 
 proc writeAtomic(path, data: string) =
-  let tmp = path & ".tmp"
+  let tmp = tmpPath(path)
   try:
     createDir(path.parentDir)
     writeFile(tmp, data)
@@ -45,11 +48,8 @@ proc writeAtomic(path, data: string) =
     discard tryRemoveFile(tmp)
     raise
 
-proc orphans(srcDir: string, keep: HashSet[string]): seq[string] =
-  for dir in walkDir(srcDir):
-    if dir.kind != pcDir: continue
-    for f in walkFiles(dir.path / "*"):
-      if f.resRefFromSrcPath.isSome and f notin keep: result.add f
+proc orphans(sources: seq[tuple[path: string, rr: ResRef]], keep: HashSet[string]): seq[string] =
+  sources.filterIt(it.path notin keep).mapIt(it.path)
 
 proc extract*(modPath, srcDir: string, dryRun = false, jobs = DefaultJobs): ExtractResult =
   ## Nothing is written or deleted if any resource failed to convert.
@@ -65,10 +65,16 @@ proc extract*(modPath, srcDir: string, dryRun = false, jobs = DefaultJobs): Extr
   result.normalized = normalized
   result.files = files.mapIt(it.path)
   if errors.len > 0: return
-  result.deleted = orphans(srcDir, result.files.toHashSet)
+  let scan = scanSrc(srcDir)
+  result.unrecognised = scan.problems
+  result.deleted = orphans(scan.sources, result.files.toHashSet)
   for f in files:
-    if f.unchanged: continue
-    result.written.add f.path
-    if not dryRun: writeAtomic(f.path, f.data)
-  if not dryRun:
+    if not f.unchanged: result.written.add f.path
+  if dryRun: return
+  try:
+    for f in scan.staleTmp: removeFile f
+    for f in files:
+      if not f.unchanged: writeAtomic(f.path, f.data)
     for f in result.deleted: removeFile f
+  except CatchableError:
+    raise (ref ExtractStopped)(msg: getCurrentExceptionMsg())

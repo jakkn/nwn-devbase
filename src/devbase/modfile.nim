@@ -29,7 +29,7 @@ proc writeModFile(tmp: string, entries: seq[Entry]) =
 proc writeMod*(path: string, entries: seq[Entry]) =
   ## Entries are sorted by writeErf; the build date is zeroed so that the same
   ## sources always produce the same bytes. Streamed to a temp file, never held in memory.
-  let tmp = path & ".tmp"
+  let tmp = tmpPath(path)
   try:
     if path.parentDir != "": createDir(path.parentDir)
     writeModFile(tmp, entries)

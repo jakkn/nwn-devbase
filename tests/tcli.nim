@@ -22,6 +22,8 @@ proc newRepo(name: string, withConfig = true): string =
   createDir result / ".nwnproject"
   createDir result / "server" / "modules"
   copyDir(Fixtures, result / "src")
+  createDir result / ".nwnproject" / "cache" / "gff"
+  writeFile(result / ".nwnproject" / "cache" / "gff" / "test_hello.ncs", "NCS V1.0B")
   if withConfig: writeFile(result / ".nwnproject" / "devbase.yml", "module: test\n")
 
 proc tree(dir: string): seq[string] = sorted(toSeq(walkDirRec(dir, relative = true)))
@@ -54,7 +56,7 @@ suite "cli":
     let r = run(repo / "src" / "nss", "pack")
     check r.code == 0
     check fileExists(modPath)
-    check not fileExists(modPath & ".tmp")
+    check toSeq(walkFiles(repo / "server" / "modules" / "*.tmp")).len == 0
 
   test "--jobs limits threads and rejects bad values":
     check run(repo, "pack -n -j 1").code == 0
@@ -80,7 +82,7 @@ suite "cli":
   test "pack --dry-run writes no module":
     let target = repo / "dry.mod"
     check run(repo, "pack -n --out=" & quoteShell(target)).code == 0
-    check not fileExists(target) and not fileExists(target & ".tmp")
+    check not fileExists(target) and toSeq(walkFiles(repo / "*.tmp")).len == 0
 
   test "pack --check fails on a non-canonical source":
     let bad = newRepo("bad")
@@ -90,6 +92,49 @@ suite "cli":
     check r.code == 1
     check "not canonical" in r.stderrOf
     check "devbase extract" in r.stderrOf
+
+  test "pack fails on an unrecognised source with its path and reason":
+    let bad = newRepo("misnamed")
+    writeFile(bad / "src" / "utw" / "x.utw.yaml", "x")
+    writeFile(bad / "src" / "CLAUDE.md", "docs are fine")
+    let r = run(bad, "pack -n")
+    check r.code == 1
+    check "src/utw/x.utw.yaml: wrong extension" in r.stderrOf
+    check "CLAUDE.md" notin r.stderrOf
+
+  test "pack fails without compiled scripts unless --no-ncs":
+    let bare = newRepo("noncs")
+    removeDir bare / ".nwnproject" / "cache"
+    let r = run(bare, "pack")
+    check r.code == 1
+    check "compile" in r.stderrOf and "--no-ncs" in r.stderrOf
+    check not fileExists(bare / "server" / "modules" / "test.mod")
+    check run(bare, "pack --no-ncs").code == 0
+    check fileExists(bare / "server" / "modules" / "test.mod")
+    check run(bare, "pack --no-ncs --ncs=x").code == 2
+
+  test "pack --check explains CRLF line endings":
+    let crlf = newRepo("crlf")
+    let f = toSeq(walkFiles(crlf / "src" / "uts" / "*.yml"))[0]
+    writeFile(f, readFile(f).replace("\n", "\r\n"))
+    let r = run(crlf, "pack --check --dry-run")
+    check r.code == 1
+    check "has CRLF line endings; devbase writes LF" in r.stderrOf
+    check "core.autocrlf" in r.stderrOf
+    check "devbase extract" notin r.stderrOf
+
+  test "extract sweeps stale temp files and reports a write failure":
+    let t = newRepo("sweep")
+    check run(t, "pack").code == 0
+    let stale = t / "src" / "utw" / "waypoint002.utw.yml.4242.tmp"
+    writeFile(stale, "partial")
+    check run(t, "extract").code == 0
+    check not fileExists(stale)
+    removeDir t / "src" / "utw"
+    writeFile(t / "src" / "utw", "blocks the folder")
+    let r = run(t, "extract")
+    check r.code == 1
+    check r.stderrOf.strip.endsWith("extract stopped part-way: src/ is partly updated, fix the cause and run extract again")
 
   test "missing config explains what to add":
     let r = run(newRepo("noconfig", withConfig = false), "extract")
