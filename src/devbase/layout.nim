@@ -83,6 +83,7 @@ proc scanDir(dir: string, result: var SrcScan) =
     return
   for kind, path in walkDir(dir):
     let name = path.extractFilename
+    if name.startsWith('.'): continue  # hidden entries (.claude/, .DS_Store, swap files) are never sources
     case kind
     of pcLinkToFile, pcLinkToDir: result.problems.add path & ": symlinks are not supported"
     of pcDir: result.problems.add path & ": nested directories are not supported"
@@ -96,10 +97,12 @@ proc scanDir(dir: string, result: var SrcScan) =
         else: result.sources.add (path, rr.get)
 
 proc scanSrc*(srcDir: string): SrcScan =
-  ## Files directly in `srcDir` (docs such as CLAUDE.md) are ignored. Everything inside a
-  ## subdirectory must be a source for that folder or is reported in `problems`.
+  ## Files directly in `srcDir` (docs such as CLAUDE.md) and hidden entries (names starting with `.`)
+  ## are ignored. Everything else inside a subdirectory must be a source for that folder or is
+  ## reported in `problems`.
   if not dirExists(srcDir): return
   for kind, path in walkDir(srcDir):
+    if path.extractFilename.startsWith('.'): continue
     case kind
     of pcDir: scanDir(path, result)
     of pcLinkToDir: result.problems.add path & ": symlinks are not supported"

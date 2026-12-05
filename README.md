@@ -58,8 +58,9 @@ Run from anywhere inside the module repository.
 (files outside those directories, like `src/CLAUDE.md`, are kept). Run `devbase extract --dry-run` first to see what
 would be written and deleted.
 
-Files directly in `src/` (like `CLAUDE.md`) are ignored. Everything inside a `src/<ext>/` folder must be a source
-for that folder (`<name>.<ext>.yml`, or `<name>.nss` in `nss/`, name at most 16 characters); `pack` fails, naming the
+Files directly in `src/` (like `CLAUDE.md`) and hidden entries (names starting with `.`, like `.claude/`, `.DS_Store`
+or editor swap files), at the top of `src/` and inside `src/<ext>/`, are ignored and never touched by `extract`.
+Everything else inside a `src/<ext>/` folder must be a source for that folder (`<name>.<ext>.yml`, or `<name>.nss` in `nss/`, name at most 16 characters); `pack` fails, naming the
 path and reason, on a wrong extension or file type, a too long name, a nested directory, an unknown folder, a
 symlink or anything that is not a regular file. `*.tmp` files left by an interrupted run are ignored by `pack` and
 removed by `extract`. If `extract` fails while writing it says so: `src/` is then partly updated; fix the cause and

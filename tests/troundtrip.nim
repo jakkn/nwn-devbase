@@ -88,6 +88,28 @@ suite "source layout":
       check errs[0].contains(if reason.startsWith("nested") or reason.startsWith("unknown"): (src / rel).parentDir else: src / rel)
       check reason in errs[0]
 
+  test "hidden entries are ignored by pack and left alone by extract":
+    let src = fresh("hidden")
+    let hidden = [".claude" / "x.json", "dlg" / ".claude" / "settings.local.json",
+                  "nss" / ".gitkeep", "utc" / ".foo.utc.yml.swp", ".DS_Store"]
+    for rel in hidden:
+      createDir (src / rel).parentDir
+      writeFile(src / rel, "keep " & rel)
+    let mod1 = work / "h.mod"
+    check pack(src, mod1, ncsDir, check = false).ok
+    check scanSrc(src).problems.len == 0
+    discard extract(mod1, src)
+    for rel in hidden: check readFile(src / rel) == "keep " & rel
+    check scanSrc(src).problems.len == 0
+
+  test "a non-hidden nested directory is still an error next to hidden ones":
+    let src = fresh("nested")
+    createDir src / "dlg" / ".claude"
+    createDir src / "dlg" / "sub"
+    let errs = packErrors(src)
+    check errs.len == 1
+    check "nested directories" in errs[0] and "sub" in errs[0]
+
   test "symlinks are not supported, for files and directories":
     let src = fresh("links")
     createSymlink(src / "utw" / "waypoint002.utw.yml", src / "utw" / "link.utw.yml")
