@@ -17,6 +17,8 @@ nim c -r tests/tcli.nim            # CLI tests; needs bin/devbase
 CI builds against the neverwinter.nim commit pinned in `neverwinter.nim.ref`. To bump it, put the full SHA of the new
 `jakkn/neverwinter.nim` commit in that file and open a PR.
 
+Contributors: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the code, its flows and invariants.
+
 ## Releases
 
 Pushing a tag `vX.Y.Z-rc.N` builds a Linux x86_64 tarball (`devbase`, `nwn_gff`, README) with a `.sha256` and publishes
