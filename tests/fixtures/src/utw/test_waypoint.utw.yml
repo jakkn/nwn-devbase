@@ -1,0 +1,12 @@
+__data_type: "UTW "
+Appearance: {type: byte, value: 1}
+Comment: {type: cexostring, value: "Test fixture.\r\nSecond line."}
+Description: {type: cexolocstring, value: {"0": ""}}
+HasMapNote: {type: byte, value: 0}
+LinkedTo: {type: cexostring, value: ""}
+LocalizedName: {type: cexolocstring, value: {"0": test waypoint, id: 14817}}
+MapNote: {type: cexolocstring, value: {}}
+MapNoteEnabled: {type: byte, value: 1}
+PaletteID: {type: byte, value: 5}
+Tag: {type: cexostring, value: test_waypoint}
+TemplateResRef: {type: resref, value: test_waypoint}
