@@ -5,7 +5,7 @@ import layout, convert, modfile, project
 type ExtractResult* = object
   files*, written*, deleted*: seq[string] ## `written` and `deleted` are what changed (or would, on dry run)
   errors*: seq[string]
-  unrecognised*: seq[string] ## entries in src/ subdirectories that are not sources; left alone
+  unrecognised*: seq[string] ## source-shaped files that are not valid sources where they are; left alone
   ignored*: CountTable[string] ## resources that are not sources, by extension; the next pack would drop them
   normalized*: int
 

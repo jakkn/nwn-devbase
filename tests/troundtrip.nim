@@ -64,61 +64,77 @@ suite "source layout":
     check not fileExists(work / "x.mod")
     r.errors
 
-  test "files directly in src/ are ignored":
-    let src = fresh("top")
-    writeFile(src / "CLAUDE.md", "docs")
-    check pack(src, work / "t.mod", ncsDir, check = false).ok
-    check scanSrc(src).problems.len == 0
-
-  test "invalid entries in a source folder are errors naming the path and reason":
+  test "invalid source-shaped files are errors naming the path and reason":
     let cases = [
-      ("utw" / "a.utw.yaml", "wrong extension"),
-      ("utw" / "abcdefghijklmnopq.utw.yml", "longer than 16"),
-      ("utc" / "foo.utw.yml", "does not match its folder"),
-      ("utw" / "nested" / "b.utw.yml", "nested directories"),
-      ("nope" / "c.utw.yml", "unknown resource type folder"),
+      ("foo.utc.yml", "not in a src/<type>/ folder"),
+      ("zzz" / "foo.zzz.yml", "unknown resource type folder"),
+      ("dlg" / "old" / "x.dlg.yml", "nested directories"),
+      ("utc" / "x.utc.yaml", "wrong extension"),
+      ("utc" / "x.uti.yml", "does not match its folder"),
+      ("utc" / "abcdefghijklmnopq.utc.yml", "longer than 16"),
       ("nss" / "d.nss.yml", "wrong extension"),
-      ("utw" / "notes.txt", "wrong extension")]
+      ("utw" / "a.utw.yaml", "wrong extension")]
     for (rel, reason) in cases:
       let src = fresh("bad")
       createDir (src / rel).parentDir
       writeFile(src / rel, "x")
       let errs = packErrors(src)
       check errs.len == 1
-      check errs[0].contains(if reason.startsWith("nested") or reason.startsWith("unknown"): (src / rel).parentDir else: src / rel)
+      check errs[0].startsWith(src / rel)
       check reason in errs[0]
 
-  test "hidden entries are ignored by pack and left alone by extract":
-    let src = fresh("hidden")
-    let hidden = [".claude" / "x.json", "dlg" / ".claude" / "settings.local.json",
-                  "nss" / ".gitkeep", "utc" / ".foo.utc.yml.swp", ".DS_Store"]
-    for rel in hidden:
+  test "files that are not source-shaped are ignored by pack and left alone by extract":
+    let src = fresh("ignored")
+    let ignored = ["CLAUDE.md", "nss" / "CLAUDE.md", "utc" / "CLAUDE.md",
+                   "dlg" / "notes" / "README.md", "docs" / "guide.md", "utc" / "notes.txt",
+                   ".claude" / "x.json", "dlg" / ".claude" / "settings.local.json",
+                   "nss" / ".gitkeep", "utc" / ".foo.utc.yml.swp", ".DS_Store",
+                   "zzz" / "readme.md", "utw" / "other.txt.tmp"]
+    for rel in ignored:
       createDir (src / rel).parentDir
       writeFile(src / rel, "keep " & rel)
+    when defined(posix):
+      createDir src / "uti"
+      createSymlink("../CLAUDE.md", src / "uti" / "CLAUDE.md")
     let mod1 = work / "h.mod"
     check pack(src, mod1, ncsDir, check = false).ok
     check scanSrc(src).problems.len == 0
     discard extract(mod1, src)
-    for rel in hidden: check readFile(src / rel) == "keep " & rel
+    for rel in ignored: check readFile(src / rel) == "keep " & rel
+    when defined(posix):
+      check symlinkExists(src / "uti" / "CLAUDE.md")
+      check readFile(src / "uti" / "CLAUDE.md") == "keep CLAUDE.md"
     check scanSrc(src).problems.len == 0
 
-  test "a non-hidden nested directory is still an error next to hidden ones":
+  test "empty nested directories are fine, next to a nested source that is an error":
     let src = fresh("nested")
     createDir src / "dlg" / ".claude"
     createDir src / "dlg" / "sub"
+    createDir src / "zzz"
+    writeFile(src / "dlg" / "sub" / "x.dlg.yml", "x")
     let errs = packErrors(src)
     check errs.len == 1
-    check "nested directories" in errs[0] and "sub" in errs[0]
+    check "nested directories" in errs[0] and "x.dlg.yml" in errs[0]
 
-  test "symlinks are not supported, for files and directories":
+  test "symlinks are not followed, and an error when source-shaped or named like a type folder":
     let src = fresh("links")
     createSymlink(src / "utw" / "waypoint002.utw.yml", src / "utw" / "link.utw.yml")
     createDir work / "elsewhere"
+    writeFile(work / "elsewhere" / "z.utc.yml", "x")
     createSymlink(work / "elsewhere", src / "utc")
+    createSymlink(work / "elsewhere", src / "docs")
     let errs = packErrors(src)
     check errs.len == 2
     check errs.allIt("symlinks are not supported" in it)
     check errs.anyIt((src / "utc") in it) and errs.anyIt("link.utw.yml" in it)
+
+  test "a symlinked source in a type folder is an error":
+    let src = fresh("link-src")
+    createDir src / "utc"
+    createSymlink(src / "utw" / "waypoint002.utw.yml", src / "utc" / "x.utc.yml")
+    let errs = packErrors(src)
+    check errs.len == 1
+    check errs[0].startsWith(src / "utc" / "x.utc.yml") and "symlinks are not supported" in errs[0]
 
   test "leftover tmp files are ignored by pack and removed by extract":
     let src = fresh("tmp")

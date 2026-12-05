@@ -55,16 +55,19 @@ Run from anywhere inside the module repository.
 ```
 
 `extract` deletes every source file under `src/<ext>/` that is not in the module, so work not yet packed is lost
-(files outside those directories, like `src/CLAUDE.md`, are kept). Run `devbase extract --dry-run` first to see what
+(files that are not sources, like `CLAUDE.md`, are kept). Run `devbase extract --dry-run` first to see what
 would be written and deleted.
 
-Files directly in `src/` (like `CLAUDE.md`) and hidden entries (names starting with `.`, like `.claude/`, `.DS_Store`
-or editor swap files), at the top of `src/` and inside `src/<ext>/`, are ignored and never touched by `extract`.
-Everything else inside a `src/<ext>/` folder must be a source for that folder (`<name>.<ext>.yml`, or `<name>.nss` in `nss/`, name at most 16 characters); `pack` fails, naming the
-path and reason, on a wrong extension or file type, a too long name, a nested directory, an unknown folder, a
-symlink or anything that is not a regular file. `*.tmp` files left by an interrupted run are ignored by `pack` and
-removed by `extract`. If `extract` fails while writing it says so: `src/` is then partly updated; fix the cause and
-run it again.
+devbase owns only source-shaped files: regular files named `*.yml`, `*.yaml` or `*.nss` anywhere under `src/`. Every
+other file (`CLAUDE.md`, `README.md`, `notes.txt`, `.gitkeep`, ...) and every hidden entry (names starting with `.`,
+like `.claude/`, `.DS_Store` or editor swap files, which are not entered) is ignored by `pack` and `extract` and never
+written or deleted, at any depth. A source-shaped file must be a valid source where it is, in `src/<ext>/` directly
+(`<name>.<ext>.yml`, or `<name>.nss` in `nss/`, name at most 16 characters): `pack` fails, naming the path and reason,
+on one outside a type folder, in an unknown folder or a nested directory, with a wrong extension or file type, or with
+a too long name, and on a source-shaped name that is a symlink or not a regular file. Symlinked directories are not
+followed, and a symlink is an error only if its name is source-shaped or it is a top-level link named like a type
+folder; other symlinks are ignored. `*.tmp` files left by an interrupted run are ignored by `pack` and removed by
+`extract`. If `extract` fails while writing it says so: `src/` is then partly updated; fix the cause and run it again.
 
 `pack` also fails if there are scripts but no compiled `.ncs` in the `--ncs` directory: compile first, or pass
 `--no-ncs` to pack without compiled scripts. With `--check`, a source that differs only by CRLF line endings is
