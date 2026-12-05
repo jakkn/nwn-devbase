@@ -1,21 +1,22 @@
-import std/[math, tables]
+import std/[math, strutils, tables]
 import neverwinter/gff
 
+# Floats are rounded to 4 decimals, as the old Ruby devbase did. The toolset also flips angles
+# between +PI and -PI (the same rotation), so these labels write -3.1416 as 3.1416.
 const AngleLabels = ["Bearing", "Orientation"]
-# The toolset flips angles between +PI and -PI, which is the same rotation. Anything within
-# 1e-4 rad of +-PI is written as +PI so that it stops showing up in diffs. That covers every
-# value that is PI after rounding to 4 decimals (3.1416, 3.1415) but not real angles like 3.1414.
-const AngleTolerance = 1e-4
 
 proc normalized(label: string, f: GffField): bool =
-  ## Rewrites `f` in place if it holds float sign noise; returns whether it did.
+  ## Rewrites `f` in place if it holds an unrounded float or a -0.0; returns whether it did.
   case f.fieldKind
   of GffFieldKind.Float:
     let v = f.getValue(GffFloat)
     let a =
-      if label in AngleLabels and abs(abs(v) - PI) <= AngleTolerance: GffFloat(PI)
-      elif v == 0.0: 0.0'f32
-      else: v
+      if v.classify in {fcNan, fcInf, fcNegInf}: v
+      else:
+        let r = parseFloat(formatFloat(v.float64, ffDecimal, 4)).float32
+        if label in AngleLabels and r == -3.1416'f32: 3.1416'f32
+        elif r == 0.0: 0.0'f32
+        else: r
     result = cast[uint32](a) != cast[uint32](v)
     if result: f.assignValue(a)
   of GffFieldKind.Double:

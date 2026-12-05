@@ -143,51 +143,46 @@ suite "source layout":
     check pack(src, work / "crlf.mod", ncsDir, check = true).crlf.len == 0
 
 suite "normalize":
-  test "float sign noise":
+  test "floats round to 4 decimals, angles fold -PI to +PI":
     let root = newGffRoot()
-    root["Bearing", GffFloat] = -3.1415
-    root["Orientation", GffFloat] = 3.1416
-    root["Facing", GffFloat] = 3.1416 # not an angle label
-    root["X", GffFloat] = -3.1416
+    root["Bearing", GffFloat] = -3.1415927
+    root["Orientation", GffFloat] = 0.95693266
+    root["Facing", GffFloat] = -3.14159 # not an angle label: no sign fold
     root["Y", GffFloat] = -0.0
+    root["Tiny", GffFloat] = -0.00001
     root["D", GffDouble] = -0.0
-    root["Near", GffFloat] = 3.1
+    root["Keep", GffFloat] = 3.1
     let inner = newGffStruct(0)
     inner["Bearing", GffFloat] = -3.1416
     root["L", GffList] = @[inner]
-    check root.normalize("utc") == 5
-    check root["Bearing", GffFloat] == GffFloat(PI)
-    check root["Orientation", GffFloat] == GffFloat(PI)
-    check root["Facing", GffFloat] == 3.1416'f32
-    check root["X", GffFloat] == -3.1416'f32
+    check root.normalize("utc") == 7
+    check root["Bearing", GffFloat] == 3.1416'f32
+    check root["Orientation", GffFloat] == 0.9569'f32
+    check root["Facing", GffFloat] == -3.1416'f32
     check cast[uint32](root["Y", GffFloat]) == 0'u32
+    check cast[uint32](root["Tiny", GffFloat]) == 0'u32
     check cast[uint64](root["D", GffDouble]) == 0'u64
-    check root["Near", GffFloat] == 3.1'f32
-    check inner["Bearing", GffFloat] == GffFloat(PI)
+    check root["Keep", GffFloat] == 3.1'f32
+    check inner["Bearing", GffFloat] == 3.1416'f32
     check root.normalize("utc") == 0
 
-  test "angles snap only to +-PI":
-    let root = newGffRoot()
-    for v in [4.0'f32, -7.5, Inf, -Inf, 0.5, 3.1]: root["Bearing", GffFloat] = v; check root.normalize("utc") == 0
-    root["Bearing", GffFloat] = NaN
-    check root.normalize("utc") == 0
-    root["Bearing", GffFloat] = -3.1415927
-    check root.normalize("utc") == 1
-
-  test "angle snapping boundary":
-    let pi = newGffRoot()
-    pi["Bearing", GffFloat] = GffFloat(PI) # already canonical
-    check pi.normalize("utc") == 0
-    for v in [3.1415'f32, -3.1415, -3.14159265, 3.1416, -3.1416]:
+  test "angle cases":
+    for (v, want) in [(-3.1415927'f32, 3.1416'f32), (-3.1416'f32, 3.1416'f32), (3.1414'f32, 3.1414'f32)]:
       let root = newGffRoot()
       root["Bearing", GffFloat] = v
-      check root.normalize("utc") == 1
-      check root["Bearing", GffFloat] == GffFloat(PI)
-    for v in [3.1414'f32, -3.1414, 3.1413, -3.1413]:
-      let root = newGffRoot()
-      root["Bearing", GffFloat] = v
+      discard root.normalize("utc")
+      check root["Bearing", GffFloat] == want
       check root.normalize("utc") == 0
-      check root["Bearing", GffFloat] == v
+
+  test "NaN and infinity are untouched":
+    let root = newGffRoot()
+    root["A", GffFloat] = NaN
+    root["B", GffFloat] = Inf
+    root["Bearing", GffFloat] = -Inf
+    check root.normalize("utc") == 0
+    check root["A", GffFloat].isNaN
+    check root["B", GffFloat] == Inf
+    check root["Bearing", GffFloat] == -Inf
 
   test "Mod_ID and area Version are stripped":
     let ifo = newGffRoot("IFO ")
