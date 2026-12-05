@@ -1,6 +1,6 @@
 import std/[os, sequtils, strutils, tables]
 import neverwinter/[resref, restype]
-import layout, convert, modfile, project
+import layout, convert, modfile, project, normalize
 
 proc duplicates(files: seq[tuple[path: string, rr: ResRef]]): seq[string] =
   ## Sources that map to the same resource: resource names are case-insensitive in the module.
@@ -32,7 +32,8 @@ type PackResult* = object
 
 proc ok*(r: PackResult): bool = r.errors.len == 0 and r.notCanonical.len == 0
 
-proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false, jobs = DefaultJobs, noNcs = false): PackResult =
+proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false, jobs = DefaultJobs, noNcs = false,
+           rules = DefaultRules): PackResult =
   ## The module is written only if nothing failed and not `dryRun`.
   ## Fails unless `ncsDir` holds compiled scripts, if there are scripts and not `noNcs`.
   let scan = scanSrc(srcDir)
@@ -46,7 +47,7 @@ proc pack*(srcDir, outPath, ncsDir: string, check: bool, dryRun = false, jobs = 
     raise userError("compiled scripts directory " & ncsDir & " " & why,
         "compile the scripts first, or pass --no-ncs to pack without compiled scripts")
   let gffs = files.filterIt(not it.rr.isScript)
-  var converted = yamlsToGff(gffs.mapIt((it.path, it.rr.ext)), check, jobs)
+  var converted = yamlsToGff(gffs.mapIt((it.path, it.rr.ext)), check, rules, jobs)
   var entries: seq[Entry]
   for i, g in gffs:
     if converted[i].err != "": result.errors.add(if converted[i].err.startsWith(g.path): converted[i].err else: g.path & ": " & converted[i].err)

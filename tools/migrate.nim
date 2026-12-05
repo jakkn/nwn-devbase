@@ -75,7 +75,7 @@ proc migrate(oldSrc, newSrc: string) =
       copyFile(f, dest)
       continue
     let root = gffRootFromYaml(modernize(readFile(f)), f)
-    discard root.normalize(rr.get.ext)
+    discard root.normalize(rr.get.ext, DefaultRules)
     writeFile(dest, root.toYaml)
 
 proc main() =

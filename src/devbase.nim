@@ -1,6 +1,6 @@
 import std/[os, strutils, tables, sequtils, algorithm]
 import docopt
-import devbase/[extract, pack, project, convert]
+import devbase/[extract, pack, project, convert, normalizesrc, normalize]
 
 const
   SourceVersion = "3.0.0"
@@ -16,10 +16,12 @@ Examples:
   devbase pack                         # src/ + compiled scripts → .mod
   devbase pack --check --dry-run       # CI: fail if any source isn't canonical, write nothing
   devbase pack --check                 # same check, then write the module if it passes
+  devbase normalize                    # after changing normalize rules: rewrite src/, then commit
 
 Usage:
   devbase extract [--mod=PATH] [-j N] [-n] [-d]
   devbase pack [--out=PATH] [--ncs=DIR | --no-ncs] [--check] [-j N] [-n] [-d]
+  devbase normalize [-j N] [-n] [-d]
   devbase -h | --help | --version
 
 Options:
@@ -32,6 +34,9 @@ Options:
   -j, --jobs=N   conversion threads (default: 4)
   -n, --dry-run  do everything except write or delete files
   -d, --debug    show stack traces
+
+`normalize` applies the rules of .nwnproject/devbase.yml to the sources in src/, in place, so that
+`pack --check` accepts them again after the rules changed. Run it once and commit the result.
 
 Exit codes: 0 ok, 1 error or check failed, 2 usage error.
 Run from anywhere inside the module repository.
@@ -56,12 +61,13 @@ proc jobs(args: Table[string, Value]): int =
 
 proc runExtract(args: Table[string, Value]): int =
   let root = findRoot()
+  let rules = normalizeRules(root)
   let modPath = args.optOr("--mod", "")
   let modFile = if modPath == "": defaultModPath(root) else: modPath
   if not fileExists(modFile):
     raise userError("module file not found: " & modFile, "pass --mod=PATH or check .nwnproject/devbase.yml")
   let dry = bool(args["--dry-run"])
-  let r = extract(modFile, root / "src", dry, jobs(args))
+  let r = extract(modFile, root / "src", dry, jobs(args), rules)
   if r.errors.len > 0:
     r.errors.apply(log)
     raise userError($r.errors.len & " resources failed to convert; nothing was written")
@@ -75,13 +81,28 @@ proc runExtract(args: Table[string, Value]): int =
       [$r.files.len, $r.written.len, $r.deleted.len, $r.normalized, if dry: " (dry run)" else: ""]
   0
 
+proc runNormalize(args: Table[string, Value]): int =
+  let root = findRoot()
+  let dry = bool(args["--dry-run"])
+  let r = normalizeSources(root / "src", normalizeRules(root), dry, jobs(args))
+  r.errors.apply(log)
+  if r.errors.len > 0:
+    raise userError($r.errors.len & " sources failed to convert; nothing was written")
+  r.unrecognised.apply(proc(f: string) = log "warning: left alone, not a source: " & f)
+  for f in r.written: log (if dry: "would write " else: "wrote ") & f
+  log "normalize: $1 files, $2 written, $3 floats normalized$4" %
+      [$r.files.len, $r.written.len, $r.normalized, if dry: " (dry run)" else: ""]
+  0
+
 proc runPack(args: Table[string, Value]): int =
   let root = findRoot()
   let outPath = args.optOr("--out", "")
   let target = if outPath == "": defaultModPath(root) else: outPath
   let ncsDir = args.optOr("--ncs", defaultNcsDir(root))
   let dry = bool(args["--dry-run"])
-  let r = pack(root / "src", target, ncsDir, bool(args["--check"]), dry, jobs(args), bool(args["--no-ncs"]))
+  let check = bool(args["--check"])
+  let rules = if check: normalizeRules(root) else: DefaultRules # rules only matter to the check
+  let r = pack(root / "src", target, ncsDir, check, dry, jobs(args), bool(args["--no-ncs"]), rules)
   r.errors.apply(log)
   r.notCanonical.apply(proc(f: string) =
     log f & ": " & (if f in r.crlf: CrlfHint else: "not canonical"))
@@ -116,7 +137,9 @@ proc main() =
   let args = parseArgs()
   let debug = bool(args["--debug"])
   try:
-    quit(if bool(args["extract"]): runExtract(args) else: runPack(args))
+    quit(if bool(args["extract"]): runExtract(args)
+         elif bool(args["normalize"]): runNormalize(args)
+         else: runPack(args))
   except ExtractStopped as e:
     stderr.writeLine "Error: " & e.msg
     stderr.writeLine StoppedLine

@@ -1,6 +1,6 @@
 import std/[os, unittest, algorithm, math, sequtils, strutils, streams, options, tables]
 import neverwinter/[gff, gffyaml, resref, restype]
-import devbase/[extract, pack, normalize, modfile, layout, project]
+import devbase/[extract, pack, normalize, normalizesrc, modfile, layout, project]
 
 const Fixtures = currentSourcePath.parentDir / "fixtures" / "src"
 
@@ -205,12 +205,23 @@ suite "normalize":
     check root.normalize("utc") == 0
 
   test "angle cases":
-    for (v, want) in [(-3.1415927'f32, 3.1416'f32), (-3.1416'f32, 3.1416'f32), (3.1414'f32, 3.1414'f32)]:
+    for (v, want) in [(-3.1415927'f32, 3.1416'f32), (-3.1416'f32, 3.1416'f32), (-3.1415'f32, 3.1416'f32),
+                      (3.1415'f32, 3.1416'f32), (3.1414'f32, 3.1414'f32), (-3.1414'f32, -3.1414'f32)]:
       let root = newGffRoot()
       root["Bearing", GffFloat] = v
       discard root.normalize("utc")
       check root["Bearing", GffFloat] == want
       check root.normalize("utc") == 0
+
+  test "doubles are untouched except -0.0":
+    let root = newGffRoot()
+    root["A", GffDouble] = 0.95693266
+    root["Bearing", GffDouble] = -3.1415
+    root["Z", GffDouble] = -0.0
+    check root.normalize("utc") == 1 # only the -0.0
+    check root["A", GffDouble] == 0.95693266
+    check root["Bearing", GffDouble] == -3.1415
+    check cast[uint64](root["Z", GffDouble]) == 0'u64
 
   test "NaN and infinity are untouched":
     let root = newGffRoot()
@@ -317,3 +328,181 @@ suite "threads":
     check pack(work / "src", work / "b.mod", work, check = false, jobs = 1).ok
     check readFile(work / "a.mod") == readFile(work / "b.mod")
     check readMod(work / "a.mod").len == 200
+
+proc floatRoot(fields: openArray[(string, float32)], ext = "UTC "): GffRoot =
+  result = newGffRoot(ext)
+  for (label, v) in fields: result[label, GffFloat] = v
+
+proc rulesFrom(name, yml: string): seq[Rule] =
+  ## The rules of a devbase.yml with the given text.
+  let root = getTempDir() / ("devbase-rules-" & name)
+  removeDir root
+  createDir root / ".nwnproject"
+  writeFile(root / ".nwnproject" / "devbase.yml", yml)
+  normalizeRules(root)
+
+suite "normalize rules":
+  test "no config keys gives the defaults":
+    check rulesFrom("plain", "module: m\n") == DefaultRules
+    check rulesFrom("empty-list", "module: m\nnormalize: []\n") == DefaultRules
+
+  test "the documented default yaml is the built-in default":
+    let yml = """
+module: m
+normalize:
+  - fields: "*"
+    round: 4
+  - fields: [Bearing, Orientation]
+    wrap: true
+  - files: [ifo]
+    remove: [Mod_ID]
+  - files: [are]
+    remove: [Version]
+"""
+    check rulesFrom("doc", yml.replace("normalize:", "normalize-defaults: false\nnormalize:")) == DefaultRules
+
+  test "defaults: rounding, wrap, -0.0 and idempotence":
+    let root = floatRoot({"A": 0.95693266'f32, "Y": -0.0'f32, "Facing": -3.14159'f32, "Bearing": 3.1415'f32,
+                          "Orientation": -3.1415'f32, "Keep": 3.1414'f32, "Neg": -3.1414'f32})
+    check root.normalize("utc", DefaultRules) == 5
+    check root["A", GffFloat] == 0.9569'f32
+    check cast[uint32](root["Y", GffFloat]) == 0'u32
+    check root["Facing", GffFloat] == -3.1416'f32 # not an angle label: no wrap
+    check root["Bearing", GffFloat] == 3.1416'f32
+    check root["Orientation", GffFloat] == 3.1416'f32
+    check root["Keep", GffFloat] == 3.1414'f32
+    check root["Neg", GffFloat] == -3.1414'f32
+    check root.normalize("utc", DefaultRules) == 0
+
+  test "per-field round overrides the default":
+    let rules = rulesFrom("field", "module: m\nnormalize:\n  - fields: [ZPosition]\n    round: 2\n")
+    let root = floatRoot({"ZPosition": 1.23456'f32, "XPosition": 1.23456'f32})
+    discard root.normalize("utc", rules)
+    check root["ZPosition", GffFloat] == 1.23'f32
+    check root["XPosition", GffFloat] == 1.2346'f32
+
+  test "round null keeps full precision, but -0.0 and wrap still apply":
+    let rules = rulesFrom("null", "module: m\nnormalize:\n  - fields: \"*\"\n    round: null\n")
+    let root = floatRoot({"A": 0.95693266'f32, "Y": -0.0'f32, "Bearing": -3.14152'f32, "Orientation": 3.1414'f32})
+    discard root.normalize("utc", rules)
+    check root["A", GffFloat] == 0.95693266'f32
+    check cast[uint32](root["Y", GffFloat]) == 0'u32
+    check root["Bearing", GffFloat] == 3.1416'f32
+    check root["Orientation", GffFloat] == 3.1414'f32
+
+  test "round 0 and 9 are accepted":
+    let rules = rulesFrom("digits", "module: m\nnormalize:\n  - fields: [A]\n    round: 0\n  - fields: [B]\n    round: 9\n")
+    let root = floatRoot({"A": 2.6'f32, "B": 0.123456789'f32})
+    discard root.normalize("utc", rules)
+    check root["A", GffFloat] == 3.0'f32
+    check root["B", GffFloat] == 0.123456789'f32
+
+  test "wrap: false turns the wrap off for a label":
+    let rules = rulesFrom("nowrap", "module: m\nnormalize:\n  - fields: [Bearing]\n    wrap: false\n")
+    let root = floatRoot({"Bearing": -3.1416'f32, "Orientation": -3.1416'f32})
+    discard root.normalize("utc", rules)
+    check root["Bearing", GffFloat] == -3.1416'f32
+    check root["Orientation", GffFloat] == 3.1416'f32
+
+  test "wrap is applied after rounding":
+    let rules = rulesFrom("wrapround", "module: m\nnormalize:\n  - fields: [Bearing]\n    round: 2\n")
+    let root = floatRoot({"Bearing": -3.1415'f32, "Orientation": -3.1415'f32})
+    discard root.normalize("utc", rules)
+    check root["Bearing", GffFloat] == -3.14'f32 # rounds to 3.14, below the wrap threshold
+    check root["Orientation", GffFloat] == 3.1416'f32
+
+  test "remove accumulates and files scopes it":
+    let rules = rulesFrom("remove", "module: m\nnormalize:\n  - files: [utc]\n    remove: [Comment, Tag]\n  - remove: [Everywhere]\n")
+    let utc = newGffRoot("UTC ")
+    for l in ["Comment", "Tag", "Everywhere", "Keep"]: utc[l, GffDword] = 1
+    let utw = newGffRoot("UTW ")
+    for l in ["Comment", "Everywhere"]: utw[l, GffDword] = 1
+    let ifo = newGffRoot("IFO ")
+    for l in ["Mod_ID", "Comment"]: ifo[l, GffDword] = 1
+    discard utc.normalize("utc", rules)
+    discard utw.normalize("utw", rules)
+    discard ifo.normalize("ifo", rules)
+    check toSeq(utc.fields.keys) == @["Keep"]
+    check toSeq(utw.fields.keys) == @["Comment"]
+    check toSeq(ifo.fields.keys) == @["Comment"] # the default Mod_ID rule is still there
+
+  test "remove only touches top-level fields":
+    let rules = rulesFrom("toplevel", "module: m\nnormalize:\n  - remove: [Nested]\n")
+    let root = newGffRoot("UTC ")
+    let inner = newGffStruct(0)
+    inner["Nested", GffDword] = 1
+    root["Nested", GffDword] = 1
+    root["S", GffStruct] = inner
+    discard root.normalize("utc", rules)
+    check not root.hasField("Nested", GffDword)
+    check inner.hasField("Nested", GffDword)
+
+  test "files scopes round":
+    let rules = rulesFrom("scope", "module: m\nnormalize:\n  - files: [git]\n    round: 2\n")
+    for (ext, want) in [("git", 1.23'f32), ("utc", 1.2346'f32)]:
+      let root = floatRoot({"A": 1.23456'f32})
+      discard root.normalize(ext, rules)
+      check root["A", GffFloat] == want
+
+  test "normalize-defaults: false drops the built-in rules":
+    let rules = rulesFrom("nodef", "module: m\nnormalize-defaults: false\nnormalize:\n  - fields: [A]\n    round: 1\n")
+    check rules.len == 1
+    let root = floatRoot({"A": 1.2345'f32, "B": 1.2345'f32, "Bearing": -3.1416'f32})
+    root["Mod_ID", GffDword] = 1
+    discard root.normalize("ifo", rules)
+    check root["A", GffFloat] == 1.2'f32
+    check root["B", GffFloat] == 1.2345'f32
+    check root["Bearing", GffFloat] == -3.1416'f32
+    check root.hasField("Mod_ID", GffDword)
+    check rulesFrom("nodef2", "module: m\nnormalize-defaults: false\n").len == 0
+
+  test "invalid config is an error naming devbase.yml and the problem":
+    let bad = [
+      ("unknown", "normalize:\n  - round: 2\n    rond: 3\n", "unknown key `rond`"),
+      ("topkey", "normalise: []\n", "unknown key `normalise`"),
+      ("range", "normalize:\n  - round: 12\n", "from 0 to 9"),
+      ("negative", "normalize:\n  - round: -1\n", "from 0 to 9"),
+      ("quoted", "normalize:\n  - round: \"4\"\n", "`round` must be"),
+      ("float", "normalize:\n  - round: 2.5\n", "`round` must be"),
+      ("noop", "normalize:\n  - fields: \"*\"\n", "does nothing"),
+      ("fieldsonly", "normalize:\n  - fields: [A]\n    remove: [B]\n", "`fields` only applies"),
+      ("fields5", "normalize:\n  - fields: 5\n    round: 2\n", "`fields` must be"),
+      ("fieldsword", "normalize:\n  - fields: Bearing\n    round: 2\n", "`fields` must be"),
+      ("emptyfields", "normalize:\n  - fields: []\n    round: 2\n", "non-empty list"),
+      ("wrapstr", "normalize:\n  - wrap: yes please\n", "`wrap` must be true or false"),
+      ("filetype", "normalize:\n  - files: [nope]\n    round: 2\n", "unknown resource type `nope`"),
+      ("notlist", "normalize:\n  round: 2\n", "`normalize` must be a list"),
+      ("notrule", "normalize:\n  - 5\n", "must be a mapping"),
+      ("defaults", "normalize-defaults: maybe\n", "must be true or false")]
+    for (name, yml, problem) in bad:
+      try:
+        discard rulesFrom("bad-" & name, "module: m\n" & yml)
+        checkpoint name
+        fail()
+      except UserError as e:
+        checkpoint name & ": " & e.msg
+        check "devbase.yml" in e.msg and problem in e.msg
+
+  test "the error names the rule":
+    try:
+      discard rulesFrom("which", "module: m\nnormalize:\n  - round: 2\n  - round: 12\n")
+      fail()
+    except UserError as e: check "normalize rule 2" in e.msg
+
+  test "pack --check and normalizeSources use the rules":
+    let work = getTempDir() / "devbase-test-rules"
+    removeDir work
+    createDir work / "src" / "utc"
+    let ncs = work / "ncs"
+    createDir ncs
+    writeFile(work / "src" / "utc" / "a.utc.yml", floatRoot({"A": 1.2346'f32}).toYaml)
+    let two = rulesFrom("check", "module: m\nnormalize:\n  - fields: [A]\n    round: 2\n")
+    check pack(work / "src", work / "a.mod", ncs, check = true, noNcs = true).ok
+    check not pack(work / "src", work / "a.mod", ncs, check = true, noNcs = true, rules = two).ok
+    let dry = normalizeSources(work / "src", two, dryRun = true)
+    check dry.written.len == 1 and dry.normalized == 1
+    check not pack(work / "src", work / "a.mod", ncs, check = true, noNcs = true, rules = two).ok
+    let r = normalizeSources(work / "src", two)
+    check r.written.len == 1 and r.files.len == 1 and r.errors.len == 0
+    check pack(work / "src", work / "a.mod", ncs, check = true, noNcs = true, rules = two).ok
+    check normalizeSources(work / "src", two).written.len == 0

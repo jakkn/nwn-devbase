@@ -1,6 +1,6 @@
 import std/[os, sets, sequtils, tables]
 import neverwinter/resref
-import layout, convert, modfile, project
+import layout, convert, modfile, project, normalize
 
 type ExtractResult* = object
   files*, written*, deleted*: seq[string] ## `written` and `deleted` are what changed (or would, on dry run)
@@ -17,7 +17,7 @@ proc isCompiled(rr: ResRef): bool = rr.ext == "ncs"
 
 proc isCurrent(path, data: string): bool = fileExists(path) and readFile(path) == data
 
-proc sourceFiles(srcDir: string, entries: var seq[Entry], jobs: int): tuple[files: seq[SourceFile], errors: seq[string], normalized: int] =
+proc sourceFiles(srcDir: string, entries: var seq[Entry], rules: seq[Rule], jobs: int): tuple[files: seq[SourceFile], errors: seq[string], normalized: int] =
   ## Scripts verbatim, GFF resources as yaml; everything else (e.g. .ncs) is ignored.
   ## Takes the GFF data out of `entries`.
   var rrs: seq[ResRef]
@@ -26,7 +26,7 @@ proc sourceFiles(srcDir: string, entries: var seq[Entry], jobs: int): tuple[file
     if e.data.isGff and not e.rr.isScript:
       rrs.add e.rr
       items.add (data: move e.data, ext: e.rr.ext, current: srcPath(srcDir, e.rr))
-  var yamls = gffsToYaml(items, jobs)
+  var yamls = gffsToYaml(items, rules, jobs)
   for i, rr in rrs:
     if yamls[i].err != "": result.errors.add $rr & ": " & yamls[i].err
     else:
@@ -38,20 +38,10 @@ proc sourceFiles(srcDir: string, entries: var seq[Entry], jobs: int): tuple[file
       let same = isCurrent(path, e.data)
       result.files.add (path, (if same: "" else: e.data), same)
 
-proc writeAtomic(path, data: string) =
-  let tmp = tmpPath(path)
-  try:
-    createDir(path.parentDir)
-    writeFile(tmp, data)
-    moveFile(tmp, path)
-  except CatchableError:
-    discard tryRemoveFile(tmp)
-    raise
-
 proc orphans(sources: seq[tuple[path: string, rr: ResRef]], keep: HashSet[string]): seq[string] =
   sources.filterIt(it.path notin keep).mapIt(it.path)
 
-proc extract*(modPath, srcDir: string, dryRun = false, jobs = DefaultJobs): ExtractResult =
+proc extract*(modPath, srcDir: string, dryRun = false, jobs = DefaultJobs, rules = DefaultRules): ExtractResult =
   ## Nothing is written or deleted if any resource failed to convert.
   var entries = readMod(modPath)
   for e in entries:
@@ -60,7 +50,7 @@ proc extract*(modPath, srcDir: string, dryRun = false, jobs = DefaultJobs): Extr
   if result.errors.len > 0: return
   if not entries.anyIt(it.data.isGff and not it.rr.isScript):
     raise userError("no GFF resources in " & modPath, "check that it is a module file; nothing was changed")
-  let (files, errors, normalized) = sourceFiles(srcDir, entries, jobs)
+  let (files, errors, normalized) = sourceFiles(srcDir, entries, rules, jobs)
   result.errors = errors
   result.normalized = normalized
   result.files = files.mapIt(it.path)

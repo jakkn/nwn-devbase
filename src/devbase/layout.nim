@@ -55,6 +55,17 @@ proc tmpPath*(path: string): string =
   ## Temp file next to `path`; the process id keeps concurrent runs apart.
   path & "." & $getCurrentProcessId() & ".tmp"
 
+proc writeAtomic*(path, data: string) =
+  ## Writes via a temp file, so an interrupted run never leaves a half-written source.
+  let tmp = tmpPath(path)
+  try:
+    createDir(path.parentDir)
+    writeFile(tmp, data)
+    moveFile(tmp, path)
+  except CatchableError:
+    discard tryRemoveFile(tmp)
+    raise
+
 proc isStaleTmp(fileName, typeExt: string): bool =
   ## A leftover `tmpPath` of a source file (from any process).
   if not fileName.endsWith(".tmp"): return false

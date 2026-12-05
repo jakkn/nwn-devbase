@@ -34,7 +34,7 @@ suite "cli":
   let modPath = repo / "server" / "modules" / "test.mod"
 
   test "usage errors exit 2 with usage on stderr":
-    for args in ["", "bogus", "extract --nope", "extract --check", "pack --mod=x", "extract extra"]:
+    for args in ["", "bogus", "extract --nope", "extract --check", "pack --mod=x", "extract extra", "normalize extra", "normalize --check"]:
       let r = run(repo, args)
       check r.code == 2
       check r.stdoutOf == ""
@@ -122,6 +122,47 @@ suite "cli":
     check "has CRLF line endings; devbase writes LF" in r.stderrOf
     check "core.autocrlf" in r.stderrOf
     check "devbase extract" notin r.stderrOf
+
+  test "normalize rewrites an unrounded float, reports it, and a second run writes nothing":
+    let repo2 = newRepo("normalize")
+    let f = repo2 / "src" / "uts" / "firelarge002.uts.yml"
+    writeFile(f, readFile(f).replace("{type: float, value: 1.5}", "{type: float, value: 1.23456789}"))
+    check run(repo2, "pack --check --dry-run").code == 1
+    let dry = run(repo2, "normalize --dry-run")
+    check dry.code == 0
+    check "would write" in dry.stderrOf and "1 written, 1 floats normalized (dry run)" in dry.stderrOf
+    check "1.23456789" in readFile(f)
+    let r = run(repo2, "normalize")
+    check r.code == 0
+    check "normalize: 3 files, 1 written, 1 floats normalized" in r.stderrOf
+    check "Elevation: {type: float, value: 1.2346}" in readFile(f)
+    check toSeq(walkFiles(repo2 / "src" / "uts" / "*.tmp")).len == 0
+    check "0 written, 0 floats normalized" in run(repo2, "normalize").stderrOf
+    check run(repo2, "pack --check --dry-run").code == 0
+
+  test "pack --check fails after a rule change until normalize is run":
+    let repo2 = newRepo("rulechange")
+    check run(repo2, "pack --check --dry-run").code == 0
+    writeFile(repo2 / ".nwnproject" / "devbase.yml",
+        "module: test\nnormalize:\n  - fields: [Elevation]\n    round: 0\n")
+    let before = run(repo2, "pack --check --dry-run")
+    check before.code == 1
+    check "firelarge002.uts.yml: not canonical" in before.stderrOf
+    check run(repo2, "normalize").code == 0
+    check "value: 2.0" in readFile(repo2 / "src" / "uts" / "firelarge002.uts.yml")
+    check run(repo2, "pack --check --dry-run").code == 0
+    check "0 written" in run(repo2, "normalize").stderrOf
+
+  test "an invalid normalize config fails before anything is touched":
+    let repo2 = newRepo("badrules")
+    writeFile(repo2 / ".nwnproject" / "devbase.yml", "module: test\nnormalize:\n  - round: 12\n")
+    let before = tree(repo2)
+    for cmd in ["normalize", "pack --check --dry-run", "extract -n"]:
+      let r = run(repo2, cmd)
+      check r.code == 1
+      check "devbase.yml" in r.stderrOf and "from 0 to 9" in r.stderrOf
+    check run(repo2, "pack --no-ncs -n").code == 0 # without --check, rules are not needed
+    check tree(repo2) == before
 
   test "extract sweeps stale temp files and reports a write failure":
     let t = newRepo("sweep")
