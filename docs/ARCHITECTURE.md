@@ -131,21 +131,16 @@ each conversion (GFF strings default to windows-1252).
 **Errors.** Library procs return error lists; the CLI raises `UserError` with a `fix`. Warnings go to
 stderr, so stdout stays clean (only `--version` and `--help` print there).
 
-## History and decisions
+## Key decisions
 
-- 2025-04 and earlier, `master`: the Ruby devbase (nwn-lib, last release 2.5.0), about 95 s per extract
-  or pack on a 45 MB module. It stays on `master` and in `jakkn/nwn-devbase:27ee441`.
-- 2026-12-02, `f77616f`: rewrite in Nim (0.4 s extract, 1.7 s pack on that module). YAML schema is
-  neverwinter.nim's, editable with yq v4. Plain worker threads, because taskpools corrupted strings under
-  ORC. `d019190` added `tools/migrate.nim`.
-- 2026-12-03/04: memory bounded after a 1.7 GB run froze a CI runner (`d972a51`, `95a4ad1`); `cdeaaeb`:
-  fail loudly, since pack used to skip unrecognised files and pack without `.ncs` with exit 0; pin
-  neverwinter.nim by SHA and run its yq tests in CI (`cd97e7d`, `ac50b4f`, `382c576`).
-- 2026-12-05, `d3f6658`: floats are rounded to 4 decimals and -PI is folded to +PI, as the Ruby
-  `truncate_floats.rb` did; replaces the earlier snap of angles near PI (`f77616f`, `96b807a`).
-- 2026-12-05, `3f3dcb4` (v3.0.0-rc.6): normalization rules became configurable in `.nwnproject/devbase.yml`
-  on top of built-in defaults (`normalize-defaults: false` drops them). The angle wrap now folds any
-  Bearing/Orientation whose rounded absolute value is at least 3.1415 to 3.1416 (the Ruby toolchain's
-  rounding of PI). `devbase normalize` was added.
-- 2026-12-05, `bd2a2ed`, `bcb6acc`: hidden, then all non-source-shaped, files are ignored, because agent
-  and editor tooling left files in `src/` that made `pack` fail.
+- **Nim on neverwinter.nim instead of Ruby on nwn-lib.** One native binary that extracts or packs a
+  45 MB module in seconds instead of minutes, and the GFF/YAML code lives in a library others use. The
+  Ruby version stays in git history and in the Docker image `jakkn/nwn-devbase:27ee441`.
+- **neverwinter.nim's YAML schema, not our own.** Sources can be edited with standard tools such as yq,
+  and the format is maintained with the library.
+- **Plain threads, not taskpools.** taskpools corrupted strings under ORC (`convert.nim` says why).
+- **Normalization: defaults plus project rules.** The defaults reproduce the Ruby toolchain's rounding, so
+  migrated repositories don't churn and nobody has to configure anything. Projects can add or drop rules
+  in `devbase.yml` to silence a noisy field without waiting for a release.
+- **devbase owns only source-shaped files in `src/`.** Editors and agents leave their own files there, so
+  anything that isn't a source is ignored instead of failing the build.
