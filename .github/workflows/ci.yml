@@ -1,0 +1,190 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+# Push runs only on master and tags; branches are covered by pull_request, so a PR push runs once.
+# A newer push cancels the older run of the same ref, except tags, so a release is never interrupted.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NIM_VERSION: '2.2.14'
+  NIM_SHA256: c1cbd106f9ff0c856e38abebd0ac9503c23aa3393174fcfc3307ee3b2bfe909a # nim-lang.org, nim-2.2.14-linux_x64.tar.xz.sha256
+
+jobs:
+  build:
+    # Old glibc on purpose: the binary then runs on newer distros. Not linked statically (iconv needs gconv modules).
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: nwn-devbase
+
+      - name: Resolve version
+        id: ver
+        working-directory: nwn-devbase
+        run: |
+          src_version=$(sed -n 's/^  SourceVersion = "\(.*\)"$/\1/p' src/devbase.nim)
+          [ -n "$src_version" ] || { echo "::error::SourceVersion not found in src/devbase.nim"; exit 1; }
+          nimble_version=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' devbase.nimble)
+          if [ "$nimble_version" != "$src_version" ]; then
+            echo "::error::devbase.nimble says $nimble_version but src/devbase.nim says $src_version"
+            exit 1
+          fi
+          version=$src_version
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version=${GITHUB_REF_NAME#v}
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1; }
+            base=${version%%-rc.*}
+            if [ "$base" != "$src_version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME has base version $base but src/devbase.nim says $src_version"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Read pinned neverwinter.nim
+        id: pin
+        working-directory: nwn-devbase
+        run: echo "sha=$(tr -d '[:space:]' < neverwinter.nim.ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: jakkn/neverwinter.nim
+          ref: ${{ steps.pin.outputs.sha }}
+          path: neverwinter.nim
+
+      - name: Cache Nim
+        id: cache-nim
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/nim
+          key: nim-${{ env.NIM_VERSION }}-linux-x64
+
+      - name: Install Nim
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o nim.tar.xz "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz"
+          echo "$NIM_SHA256  nim.tar.xz" | sha256sum -c -
+          mkdir -p ~/nim
+          tar -xJf nim.tar.xz -C ~/nim --strip-components=1
+
+      - name: Add Nim to PATH
+        run: echo "$HOME/nim/bin" >> "$GITHUB_PATH"
+
+      - name: Cache nimble packages
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/.nimble
+          key: nimble-${{ env.NIM_VERSION }}-${{ steps.pin.outputs.sha }}
+
+      - name: Install neverwinter.nim dependencies
+        working-directory: neverwinter.nim
+        run: nimble setup -y
+
+      - name: Build devbase
+        working-directory: nwn-devbase
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: nim c -d:release -d:devbaseVersion="$VERSION" src/devbase.nim
+
+      - name: Build nwn_gff
+        working-directory: neverwinter.nim
+        run: nim c -d:release -o:"$GITHUB_WORKSPACE/nwn-devbase/bin/nwn_gff" nwn_gff.nim
+
+      - name: Test neverwinter.nim YAML against yq
+        working-directory: neverwinter.nim
+        run: |
+          yq --version
+          for t in tests/gff/tyaml*.nim; do nim c -r -d:yqCheck "$t"; done
+
+      - name: Test
+        working-directory: nwn-devbase
+        run: |
+          nim c -r tests/troundtrip.nim
+          nim c -r tests/tcli.nim
+          nim c -r tests/tmigrate.nim
+          nim c -o:bin/migrate tools/migrate.nim
+
+      - name: Verify binaries
+        working-directory: nwn-devbase
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          out=$(bin/devbase --version)
+          echo "$out"
+          [ "$(echo "$out" | head -1)" = "devbase $VERSION" ]
+          bin/nwn_gff --help | head -3
+
+      - name: Package
+        working-directory: nwn-devbase
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          name=devbase-$VERSION-linux-x86_64
+          mkdir -p "dist/$name"
+          cp bin/devbase bin/nwn_gff README.md "dist/$name/"
+          cp LICENSE "dist/$name/"
+          cp ../neverwinter.nim/LICENCE "dist/$name/LICENSE.neverwinter.nim"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C dist -c "$name" | gzip -n > "dist/$name.tar.gz"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          ls -l dist
+
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: devbase-linux-x86_64
+          path: |
+            nwn-devbase/dist/*.tar.gz
+            nwn-devbase/dist/*.sha256
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: devbase-linux-x86_64
+          path: dist
+
+      - name: Create release
+        run: |
+          if [[ "$VERSION" == *-* ]]; then
+            [[ "$VERSION" == *-rc.* ]] || { echo "::error::Unsupported pre-release suffix in $VERSION"; exit 1; }
+            flags=(--prerelease)
+          else
+            git fetch origin master
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+              echo "::error::Official release $GITHUB_REF_NAME refused: commit $GITHUB_SHA is not contained in master. Tag a release candidate (vX.Y.Z-rc.N) or merge first."
+              exit 1
+            fi
+            flags=()
+          fi
+          nwn_sha=$(tr -d '[:space:]' < neverwinter.nim.ref)
+          cat > notes.md <<EOF
+          devbase $VERSION
+
+          - devbase commit: $GITHUB_SHA
+          - neverwinter.nim ([jakkn/neverwinter.nim](https://github.com/jakkn/neverwinter.nim)) commit: $nwn_sha
+          EOF
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --title "devbase $VERSION" --notes-file notes.md \
+            dist/*.tar.gz dist/*.sha256
